@@ -40,6 +40,18 @@ class UserInviteEmailTest extends TestCase
             'lang' => 'en',
         ]);
 
+        User::create([
+            'name' => 'Studio Admin',
+            'email' => 'studioadmin@example.com',
+            'password' => Hash::make('1234'),
+            'parent' => $admin->id,
+            'type' => User::ROLE_STUDIO_ADMIN,
+            'is_enable_login' => 1,
+            'created_by' => $admin->id,
+            'studio_id' => $studio->id,
+            'lang' => 'en',
+        ]);
+
         $adminRole = Role::create([
             'name' => User::ROLE_SUPER_ADMIN,
             'created_by' => 0,
@@ -114,6 +126,18 @@ class UserInviteEmailTest extends TestCase
             'type' => User::ROLE_SUPER_ADMIN,
             'is_enable_login' => 1,
             'created_by' => 0,
+            'studio_id' => $studio->id,
+            'lang' => 'en',
+        ]);
+
+        User::create([
+            'name' => 'Studio Admin',
+            'email' => 'studioadmin@example.com',
+            'password' => Hash::make('1234'),
+            'parent' => $admin->id,
+            'type' => User::ROLE_STUDIO_ADMIN,
+            'is_enable_login' => 1,
+            'created_by' => $admin->id,
             'studio_id' => $studio->id,
             'lang' => 'en',
         ]);

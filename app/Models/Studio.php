@@ -18,6 +18,7 @@ class Studio extends Model
         'staffing_limit',
         'live_operational_snapshot',
         'created_by',
+        'tenant_id',
     ];
 
     protected $casts = [
@@ -27,6 +28,11 @@ class Studio extends Model
     public function users()
     {
         return $this->hasMany(User::class);
+    }
+
+    public function tenant()
+    {
+        return $this->belongsTo(Tenant::class);
     }
 
     public function tickets()

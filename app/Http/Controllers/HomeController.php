@@ -16,6 +16,7 @@ use App\Mail\SendTicketAdmin;
 use App\Mail\SendTicketReply;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Services\TicketAssignmentService;
 use App\Models\Knowledge;
 use App\Models\Knowledgebasecategory;
 use App\Models\Languages;
@@ -61,7 +62,17 @@ class HomeController extends Controller
         }
 
         if (Auth::check()) {
-            return redirect()->route(Auth::user()->landingRouteName());
+            $landingRoute = resolvePortalLandingRouteName(Auth::user());
+
+            if ($landingRoute) {
+                return redirect()->route($landingRoute);
+            }
+
+            Auth::guard('web')->logout();
+            request()->session()->invalidate();
+            request()->session()->regenerateToken();
+
+            return redirect()->route('login')->with('error', __('Your session is no longer valid. Please sign in again.'));
         }
 
         $customFields = CustomField::orderBy('order')->get();
@@ -90,7 +101,12 @@ class HomeController extends Controller
     {
         $settings = getCompanyAllSettings();
         if ($settings['faq'] == 'on') {
-            $faqs = Faq::get();
+            $tenantId = currentTenantId() ?: defaultTenantId();
+            $faqs = Faq::query()
+                ->when($tenantId, function ($query, $resolvedTenantId) {
+                    $query->where('tenant_id', $resolvedTenantId);
+                })
+                ->get();
             return view('faq', compact('faqs', 'settings'));
         } else {
             return redirect('/');
@@ -204,6 +220,7 @@ class HomeController extends Controller
             }
             $ticket->attachments = json_encode($data);
             $ticket->save();
+            app(TicketAssignmentService::class)->ensurePrimaryManagerAssignment($ticket);
 
             CustomField::saveData($ticket, $request->customField);
             event(new CreateTicket($ticket, $request));
@@ -254,6 +271,7 @@ class HomeController extends Controller
             $ticket->studio_id = $studioId;
             $ticket->is_assign = $assignedStudioAdmin?->id;
             $ticket->save();
+            app(TicketAssignmentService::class)->ensurePrimaryManagerAssignment($ticket);
 
             event(new CreateTicket($ticket, $request));
             $data = [
@@ -377,8 +395,19 @@ class HomeController extends Controller
     {
         $settings = getCompanyAllSettings();
         if (isset($settings['knowledge_base']) && $settings['knowledge_base'] == 'on') {
-            $knowledgeBaseCategory = Knowledgebasecategory::with('knowledgebase')->orderBy('id', 'desc')->get();
-            $knowledgeBase = Knowledge::with('getCategoryInfo')->get();
+            $tenantId = currentTenantId() ?: defaultTenantId();
+            $knowledgeBaseCategory = Knowledgebasecategory::with(['knowledgebase' => function ($query) use ($tenantId) {
+                $query->when($tenantId, function ($innerQuery, $resolvedTenantId) {
+                    $innerQuery->where('tenant_id', $resolvedTenantId);
+                });
+            }])->when($tenantId, function ($query, $resolvedTenantId) {
+                $query->where('tenant_id', $resolvedTenantId);
+            })->orderBy('id', 'desc')->get();
+            $knowledgeBase = Knowledge::with('getCategoryInfo')
+                ->when($tenantId, function ($query, $resolvedTenantId) {
+                    $query->where('tenant_id', $resolvedTenantId);
+                })
+                ->get();
 
             return view('knowledge', compact('knowledgeBaseCategory', 'knowledgeBase', 'settings'));
         } else {
@@ -390,7 +419,13 @@ class HomeController extends Controller
     {
         try {
             $knowledgebaseId = decrypt($knowledgebaseId);
-            $descriptions = knowledge::where('id', $knowledgebaseId)->first();
+            $tenantId = currentTenantId() ?: defaultTenantId();
+            $descriptions = Knowledge::query()
+                ->when($tenantId, function ($query, $resolvedTenantId) {
+                    $query->where('tenant_id', $resolvedTenantId);
+                })
+                ->where('id', $knowledgebaseId)
+                ->first();
             if ($descriptions) {
                 $settings = getCompanyAllSettings();
                 return view('knowledgedesc', compact('descriptions', 'settings'));

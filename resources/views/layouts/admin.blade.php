@@ -316,6 +316,113 @@
         }
     </script>
 
+    <script>
+        window.portalNotifications = {
+            countUrl: "{{ route('notifications.count') }}",
+            dropdownUrl: "{{ route('notifications.dropdown') }}",
+            markAllUrl: "{{ route('notifications.mark-all-read') }}",
+            markReadBaseUrl: "{{ url('/notifications') }}",
+            historyUrl: "{{ route('notifications.index') }}",
+            csrfToken: "{{ csrf_token() }}",
+        };
+
+        (function($) {
+            if (!$) {
+                return;
+            }
+
+            const config = window.portalNotifications;
+            const $badge = $('#portal-notification-badge');
+            const $list = $('#portal-notification-list');
+            const $markAll = $('#portal-notification-mark-all');
+            const refreshInterval = 30000;
+
+            function updateBadge(count) {
+                const unreadCount = Number(count || 0);
+                if (unreadCount > 0) {
+                    $badge.text(unreadCount > 99 ? '99+' : unreadCount).removeClass('d-none');
+                    $markAll.removeClass('d-none');
+                } else {
+                    $badge.addClass('d-none').text('0');
+                    $markAll.addClass('d-none');
+                }
+            }
+
+            function fetchCount() {
+                $.get(config.countUrl)
+                    .done(function(response) {
+                        updateBadge(response.count);
+                    });
+            }
+
+            function fetchDropdown() {
+                $list.html('<div class="portal-notification-empty"><i class="ti ti-loader-2"></i><span>{{ __('Loading notifications...') }}</span></div>');
+                $.get(config.dropdownUrl)
+                    .done(function(response) {
+                        updateBadge(response.count);
+                        $list.html(response.html);
+                    })
+                    .fail(function() {
+                        $list.html('<div class="portal-notification-empty"><i class="ti ti-alert-circle"></i><span>{{ __('Unable to load notifications right now.') }}</span></div>');
+                    });
+            }
+
+            function markRead(id, callback) {
+                $.post(config.markReadBaseUrl + '/' + id + '/read', {
+                    _token: config.csrfToken
+                }).done(function(response) {
+                    updateBadge(response.count);
+                    if (typeof callback === 'function') {
+                        callback();
+                    } else {
+                        fetchDropdown();
+                    }
+                });
+            }
+
+            $(document).on('show.bs.dropdown', '.drp-notification', function() {
+                fetchDropdown();
+            });
+
+            $(document).on('click', '.js-notification-read', function(event) {
+                event.preventDefault();
+                const id = $(this).data('id');
+                markRead(id);
+            });
+
+            $(document).on('click', '.js-notification-mark-all', function(event) {
+                event.preventDefault();
+                $.post(config.markAllUrl, {
+                    _token: config.csrfToken
+                }).done(function() {
+                    updateBadge(0);
+                    fetchDropdown();
+                    $('.portal-notification-page-item.is-unread').removeClass('is-unread');
+                    $('.js-notification-read').remove();
+                    $('.bg-light-primary').filter(function() {
+                        return $(this).text().trim() === "{{ __('Unread') }}";
+                    }).remove();
+                });
+            });
+
+            $(document).on('click', '.js-notification-action', function(event) {
+                const id = $(this).data('id');
+                const href = $(this).attr('href');
+                if (!href || !id) {
+                    return;
+                }
+
+                event.preventDefault();
+                markRead(id, function() {
+                    window.location.href = href;
+                });
+            });
+
+            fetchCount();
+            setInterval(fetchCount, refreshInterval);
+        })(window.jQuery);
+    </script>
+
 
     @stack('scripts')
     @if (Session::has('success'))

@@ -53,6 +53,7 @@
                                             class="form-control  {{ $errors->has('role') ? ' is-invalid' : '' }}" required>
                                             @foreach ($roles as $key => $role)
                                                 <option value="{{ $role->id }}"
+                                                    data-role-name="{{ $role->name }}"
                                                     {{ in_array($role->id, $user->roles->pluck('id')->toArray()) ? 'selected' : '' }}>
                                                     {{ $role->name }}</option>
                                             @endforeach
@@ -74,6 +75,18 @@
                                         </select>
                                         <div class="invalid-feedback">
                                             {{ $errors->first('studio_id') }}
+                                        </div>
+                                    </div>
+                                    @endif
+                                    @if(auth()->user()->isSuperAdmin())
+                                    <div class="form-group col-12 manager-allocation-group {{ $user->type === 'studio_admin' ? '' : 'd-none' }}">
+                                        <label class="form-label">{{ __('Employee seat allocation for this studio manager') }}</label>
+                                        <input type="number" min="0" step="1" name="employee_limit"
+                                            value="{{ old('employee_limit', optional($managerAllocation)->employee_limit ?? 0) }}"
+                                            class="form-control {{ $errors->has('employee_limit') ? ' is-invalid' : '' }}">
+                                        <small class="d-block text-muted mt-2">{{ __('This reserves employee seats from the tenant plan for the studio manager.') }}</small>
+                                        <div class="invalid-feedback">
+                                            {{ $errors->first('employee_limit') }}
                                         </div>
                                     </div>
                                     @endif
@@ -499,3 +512,20 @@
         </div>
     </div>
 @endsection
+
+@push('scripts')
+    <script>
+        function toggleManagerAllocationField() {
+            var selectedRole = $('#role option:selected').data('role-name');
+            if (selectedRole === 'studio_admin') {
+                $('.manager-allocation-group').removeClass('d-none');
+            } else {
+                $('.manager-allocation-group').addClass('d-none');
+            }
+        }
+
+        $(document).on('change', '#role', function() {
+            toggleManagerAllocationField();
+        });
+    </script>
+@endpush

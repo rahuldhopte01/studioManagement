@@ -8,6 +8,7 @@ use App\Models\Studio;
 use App\Models\Ticket;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class StudioTenancyTest extends TestCase
@@ -20,11 +21,8 @@ class StudioTenancyTest extends TestCase
         [$categoryOne, $categoryTwo] = $this->createCategories($studioOne, $studioTwo);
         [$priorityOne, $priorityTwo] = $this->createPriorities($studioOne, $studioTwo);
 
-        $studioAdmin = User::factory()->create([
-            'type' => User::ROLE_STUDIO_ADMIN,
-            'studio_id' => $studioOne->id,
-            'created_by' => 1,
-        ]);
+        $owner = $this->makeUser('owner@example.com', User::ROLE_SUPER_ADMIN, $studioOne->id, 0, 0);
+        $studioAdmin = $this->makeUser('studioadmin@example.com', User::ROLE_STUDIO_ADMIN, $studioOne->id, $owner->id, $owner->id);
 
         $ticketOne = $this->createTicket($studioOne->id, $categoryOne->id, $priorityOne->id, 11);
         $this->createTicket($studioTwo->id, $categoryTwo->id, $priorityTwo->id, 12);
@@ -40,11 +38,8 @@ class StudioTenancyTest extends TestCase
         [$categoryOne] = $this->createCategories($studioOne);
         [$priorityOne] = $this->createPriorities($studioOne);
 
-        $employee = User::factory()->create([
-            'type' => User::ROLE_EMPLOYEE,
-            'studio_id' => $studioOne->id,
-            'created_by' => 1,
-        ]);
+        $owner = $this->makeUser('owner@example.com', User::ROLE_SUPER_ADMIN, $studioOne->id, 0, 0);
+        $employee = $this->makeUser('employee@example.com', User::ROLE_EMPLOYEE, $studioOne->id, $owner->id, $owner->id);
 
         $ownTicket = Ticket::create([
             'ticket_id' => 'employee-ticket',
@@ -68,19 +63,15 @@ class StudioTenancyTest extends TestCase
         $this->assertSame([$ownTicket->id], $visibleIds);
     }
 
-    public function test_super_admin_workspace_scope_only_returns_escalated_tickets(): void
+    public function test_super_admin_workspace_scope_returns_all_tenant_tickets(): void
     {
         [$studioOne] = $this->createStudios();
         [$categoryOne] = $this->createCategories($studioOne);
         [$priorityOne] = $this->createPriorities($studioOne);
 
-        $superAdmin = User::factory()->create([
-            'type' => User::ROLE_SUPER_ADMIN,
-            'studio_id' => $studioOne->id,
-            'created_by' => 0,
-        ]);
+        $superAdmin = $this->makeUser('admin@example.com', User::ROLE_SUPER_ADMIN, $studioOne->id, 0, 0);
 
-        $this->createTicket($studioOne->id, $categoryOne->id, $priorityOne->id, 31, 'New Ticket');
+        $tenantTicket = $this->createTicket($studioOne->id, $categoryOne->id, $priorityOne->id, 31, 'New Ticket');
         $escalatedTicket = $this->createTicket($studioOne->id, $categoryOne->id, $priorityOne->id, 32, 'Escalated', [
             'escalated_by_user_id' => $superAdmin->id,
             'escalated_at' => now(),
@@ -88,7 +79,7 @@ class StudioTenancyTest extends TestCase
 
         $visibleIds = ticketVisibleQuery($superAdmin)->pluck('id')->all();
 
-        $this->assertSame([$escalatedTicket->id], $visibleIds);
+        $this->assertSame([$tenantTicket->id, $escalatedTicket->id], $visibleIds);
     }
 
     private function createStudios(): array
@@ -145,5 +136,20 @@ class StudioTenancyTest extends TestCase
             'attachments' => json_encode([]),
             'type' => 'TicketForm',
         ], $overrides));
+    }
+
+    private function makeUser(string $email, string $type, int $studioId, int $parent, int $createdBy): User
+    {
+        return User::create([
+            'name' => ucfirst(str_replace('@example.com', '', $email)),
+            'email' => $email,
+            'password' => Hash::make('1234'),
+            'parent' => $parent,
+            'type' => $type,
+            'is_enable_login' => 1,
+            'created_by' => $createdBy,
+            'studio_id' => $studioId,
+            'lang' => 'en',
+        ]);
     }
 }

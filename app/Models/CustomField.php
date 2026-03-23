@@ -16,6 +16,7 @@ class CustomField extends Model
         'is_required',
         'custom_id',
         'created_by',
+        'tenant_id',
     ];
 
     public static $fieldTypes = [

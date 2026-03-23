@@ -10,6 +10,7 @@ class NoticeBoard extends Model
     use HasFactory;
 
     protected $fillable = [
+        'tenant_id',
         'title',
         'description',
         'publish_date',
@@ -23,6 +24,11 @@ class NoticeBoard extends Model
     public function studios()
     {
         return $this->belongsToMany(Studio::class, 'notice_board_studio')->withTimestamps();
+    }
+
+    public function tenant()
+    {
+        return $this->belongsTo(Tenant::class);
     }
 
     public function creator()

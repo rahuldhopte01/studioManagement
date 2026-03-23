@@ -10,6 +10,7 @@ class ContactDiary extends Model
     use HasFactory;
 
     protected $fillable = [
+        'tenant_id',
         'name',
         'email',
         'phone',
@@ -21,6 +22,11 @@ class ContactDiary extends Model
     public function studios()
     {
         return $this->belongsToMany(Studio::class, 'contact_diary_studio')->withTimestamps();
+    }
+
+    public function tenant()
+    {
+        return $this->belongsTo(Tenant::class);
     }
 
     public function creator()

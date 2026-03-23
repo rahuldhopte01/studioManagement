@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Category extends Model
 {
     protected $fillable = [
-        'name', 'color', 'created_by', 'parent_id', 'studio_id', 'slug'
+        'tenant_id', 'name', 'color', 'created_by', 'parent_id', 'studio_id', 'slug'
     ];
 
     public function users()

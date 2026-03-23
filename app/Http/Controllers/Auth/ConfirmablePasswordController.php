@@ -16,7 +16,9 @@ class ConfirmablePasswordController extends Controller
      */
     public function show()
     {
-        return view('auth.confirm-password');
+        return view('auth.passwords.confirm', [
+            'settings' => getCompanyAllSettings(),
+        ]);
     }
 
     /**
@@ -38,6 +40,10 @@ class ConfirmablePasswordController extends Controller
 
         $request->session()->put('auth.password_confirmed_at', time());
 
-        return redirect()->intended(route($request->user()->landingRouteName()));
+        $landingRoute = resolvePortalLandingRouteName($request->user());
+
+        return $landingRoute
+            ? redirect()->route($landingRoute)
+            : redirect()->route('login')->with('error', __('Your account does not currently have access to a portal.'));
     }
 }

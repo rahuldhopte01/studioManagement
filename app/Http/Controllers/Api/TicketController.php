@@ -20,6 +20,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use App\Services\TicketAssignmentService;
 
 class TicketController extends Controller
 {
@@ -86,6 +87,10 @@ class TicketController extends Controller
                 }, $ticket->attachments);
                 $ticket->attachments = array_values(array_filter($ticket->attachments));
             }
+            $ticket->loadMissing('assignedManagers:id', 'assignedEmployees:id');
+            $ticket->primary_manager_id = (int) $ticket->is_assign;
+            $ticket->manager_assignee_ids = $ticket->assignedManagers->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+            $ticket->employee_assignee_ids = $ticket->assignedEmployees->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
             return $ticket;
         });
 
@@ -185,6 +190,10 @@ class TicketController extends Controller
                                         ->whereIn('studio_id', accessibleStudioIds(Auth::user()));
                                 }),
                             ],
+            'manager_assignee_ids' => 'nullable|array',
+            'manager_assignee_ids.*' => 'nullable|numeric',
+            'employee_assignee_ids' => 'nullable|array',
+            'employee_assignee_ids.*' => 'nullable|numeric',
             'subject'     => 'required|string|max:255',
             'status'      => 'required',
             'description' => 'required',
@@ -241,6 +250,13 @@ class TicketController extends Controller
         }
         $post['attachments'] = json_encode($data);
         $ticket              = Ticket::create($post);
+        try {
+            $managerAssigneeIds = array_merge((array) $request->manager_assignee_ids, [$assignedStudioAdmin?->id]);
+            app(TicketAssignmentService::class)->assign($ticket, $managerAssigneeIds, (array) $request->employee_assignee_ids, $assignedStudioAdmin?->id);
+        } catch (\InvalidArgumentException $exception) {
+            $ticket->delete();
+            return $this->error([], $exception->getMessage(), 200);
+        }
 
         CustomField::saveData($ticket, $request->custom_field);
 
@@ -274,6 +290,10 @@ class TicketController extends Controller
             }
 
             $ticket->attachments = $processedAttachments;
+            $ticket->loadMissing('assignedManagers:id', 'assignedEmployees:id');
+            $ticket->primary_manager_id = (int) $ticket->is_assign;
+            $ticket->manager_assignee_ids = $ticket->assignedManagers->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+            $ticket->employee_assignee_ids = $ticket->assignedEmployees->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
             
             $data = [
                 'ticket' => $ticket,
@@ -314,6 +334,10 @@ class TicketController extends Controller
                         ->whereIn('studio_id', accessibleStudioIds(Auth::user()));
                 }),
             ],
+            'manager_assignee_ids' => 'nullable|array',
+            'manager_assignee_ids.*' => 'nullable|numeric',
+            'employee_assignee_ids' => 'nullable|array',
+            'employee_assignee_ids.*' => 'nullable|numeric',
             'subject'     => 'required|string|max:255',
             'status'      => 'required',
             'description' => 'required',
@@ -371,6 +395,12 @@ class TicketController extends Controller
             }
             $post['attachments'] = json_encode($data);
             $ticket->update($post);
+            try {
+                $managerAssigneeIds = array_merge((array) $request->manager_assignee_ids, [$assignedStudioAdmin?->id]);
+                app(TicketAssignmentService::class)->assign($ticket, $managerAssigneeIds, (array) $request->employee_assignee_ids, $assignedStudioAdmin?->id);
+            } catch (\InvalidArgumentException $exception) {
+                return $this->error([], $exception->getMessage(), 200);
+            }
             CustomField::saveData($ticket, $request->custom_field);
 
             // $error_msg = '';
@@ -397,6 +427,10 @@ class TicketController extends Controller
                 }
             }
             $ticket->attachments = $processedAttachments;
+            $ticket->loadMissing('assignedManagers:id', 'assignedEmployees:id');
+            $ticket->primary_manager_id = (int) $ticket->is_assign;
+            $ticket->manager_assignee_ids = $ticket->assignedManagers->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+            $ticket->employee_assignee_ids = $ticket->assignedEmployees->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
 
             $data = ['ticket'=>$ticket];
 

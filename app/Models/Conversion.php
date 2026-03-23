@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Conversion extends Model
 {
     protected $fillable = [
-        'ticket_id','description', 'attachments', 'sender'
+        'tenant_id', 'ticket_id', 'description', 'attachments', 'sender'
     ];
 
     public function replyBy(){

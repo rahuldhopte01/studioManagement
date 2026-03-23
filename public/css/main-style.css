@@ -1494,6 +1494,25 @@ background-color: #CEEFDF;
   justify-content: center;
   border-radius: 4px;
 }
+.chat-wrapper-right .header-right-col .ticket-lifecycle-action {
+  -webkit-box-flex: 0;
+  -ms-flex: 0 0 auto;
+  flex: 0 0 auto;
+}
+.chat-wrapper-right .header-right-col .ticket-lifecycle-action .nice-select {
+  min-width: 210px;
+  width: auto;
+  padding-right: 34px;
+}
+.chat-wrapper-right .header-right-col .ticket-lifecycle-action .ticket-reopen-btn {
+  width: auto;
+  min-width: 210px;
+  height: auto;
+  padding: 10px 16px;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 1.2;
+}
 .header-right-col .btn svg,
 .ticket-info-card .close-icon svg {
   height: 14px;

@@ -4,6 +4,12 @@
 <link rel="stylesheet" href="{{ asset('css/responsive.css') }}">
 <link rel="stylesheet" href="{{ asset('css/summernote/summernote-bs4.css') }}">
 @endpush
+@php
+    $isHistoryMode = $isHistoryMode ?? ($ticket->status === 'Resolved');
+    $canReopenResolved = $canReopenResolved ?? false;
+    $historySummary = $historySummary ?? [];
+    $isReadOnlyTicket = $isHistoryMode || $ticket->status === 'Resolved';
+@endphp
 <div class="chat-top-content">
     <div class="chat-container">
         {{-- Chat First Message --}}
@@ -280,7 +286,7 @@
             </div>
         </div>
     </div>
-    @if ($ticket->status != 'Closed')
+    @if ($ticket->status != 'Closed' && !$isReadOnlyTicket)
         <div class="chat-footer">
             <div class="reply-title mb-3">
                 <span class="f-w-600 fs-5">Reply</span>
@@ -421,12 +427,55 @@
             </button>
         </div>
         <div class="msg-card-bottom">
+            @if ($isReadOnlyTicket)
+                <div class="alert alert-info mb-3">
+                    <div class="d-flex flex-column gap-2">
+                        <strong>{{ __('Resolved Ticket History') }}</strong>
+                        <span>
+                            {{ __('Resolved At') }}:
+                            {{ !empty($historySummary['resolved_at']) ? \Carbon\Carbon::parse($historySummary['resolved_at'])->format('M d, Y h:ia') : __('Not available') }}
+                        </span>
+                        <span>
+                            {{ __('Resolved By') }}:
+                            {{ $historySummary['resolved_by'] ?? __('Unknown') }}
+                        </span>
+                        <span>
+                            {{ __('Last Updated') }}:
+                            {{ !empty($historySummary['last_updated_at']) ? \Carbon\Carbon::parse($historySummary['last_updated_at'])->format('M d, Y h:ia') : __('Not available') }}
+                        </span>
+                        <span>
+                            {{ __('Reopened Count') }}:
+                            {{ $historySummary['reopened_count'] ?? 0 }}
+                        </span>
+                        @if (!empty($historySummary['last_reopened_at']))
+                            <span>
+                                {{ __('Last Reopened') }}:
+                                {{ \Carbon\Carbon::parse($historySummary['last_reopened_at'])->format('M d, Y h:ia') }}
+                                @if (!empty($historySummary['last_reopened_by']))
+                                    {{ __('by') }} {{ $historySummary['last_reopened_by'] }}
+                                @endif
+                            </span>
+                        @endif
+                        @if ($canReopenResolved)
+                            <div>
+                                <button type="button"
+                                    class="btn btn-sm btn-primary"
+                                    id="history-reopen-ticket-btn"
+                                    data-url="{{ route('admin.ticket.reopen', $ticket->id) }}">
+                                    {{ __('Reopen Ticket') }}
+                                </button>
+                            </div>
+                        @endif
+                    </div>
+                </div>
+            @endif
             <ul class="card-bottom-info">
                 <li class="d-flex align-items-center justify-content-between gap-2">
                     <div class="input-wrp flex-1">
                         <label>{{ __('Name') }} :</label>
-                        <input type="text" name="name" id="ticket-user-name" value="{{ $ticket->name }}">
+                        <input type="text" name="name" id="ticket-user-name" value="{{ $ticket->name }}" {{ $isReadOnlyTicket ? 'readonly' : '' }}>
                     </div>
+                    @if (!$isReadOnlyTicket)
                     <div class="" data-bs-toggle="tooltip" data-bs-placement="top"
                         title="{{ __('Save') }}">
                         <a href="#" id="save-name">
@@ -442,12 +491,14 @@
                             </svg>
                         </a>
                     </div>
+                    @endif
                 </li>
                 <li class="d-flex align-items-center justify-content-between gap-2">
                     <div class="input-wrp flex-1">
                         <label>{{ __('Email') }} :</label>
-                        <input type="text" name="email" id="ticket-email" value="{{ $ticket->email }}">
+                        <input type="text" name="email" id="ticket-email" value="{{ $ticket->email }}" {{ $isReadOnlyTicket ? 'readonly' : '' }}>
                     </div>
+                    @if (!$isReadOnlyTicket)
                     <div class="" data-bs-toggle="tooltip" data-bs-placement="top"
                         title="{{ __('Save') }}">
                         <a href="#" id="save-email">
@@ -457,12 +508,14 @@
 
                         </a>
                     </div>
+                    @endif
                 </li>
                 <li class="d-flex align-items-center justify-content-between gap-2">
                     <div class="input-wrp flex-1">
                         <label>{{ __('Subject') }} :</label>
-                        <input type="text" name="subject" id="ticket-subject" value="{{ $ticket->subject }}">
+                        <input type="text" name="subject" id="ticket-subject" value="{{ $ticket->subject }}" {{ $isReadOnlyTicket ? 'readonly' : '' }}>
                     </div>
+                    @if (!$isReadOnlyTicket)
                     <div class="" data-bs-toggle="tooltip" data-bs-placement="top"
                         title="{{ __('Save') }}">
                         <a href="#" id="save-subject">
@@ -477,6 +530,7 @@
                             </svg>
                         </a>
                     </div>
+                    @endif
                 </li>
             </ul>
             <ul class="card-category-info">
@@ -486,7 +540,7 @@
                         <div class="badge-wrp d-flex align-items-center gap-1 admin-edit-select " id="priority-select">
                             <select id="priority" class="form-select" name="priority"
                                 data-url="{{ route('admin.ticket.priority.change', ['id' => isset($ticket) ? $ticket->id : '0']) }}"
-                                required>
+                                required {{ $isReadOnlyTicket ? 'disabled' : '' }}>
                                 <option selected disabled>{{__('Select Priority')}}</option>
 
                                 @foreach ($priorities as $priority)
@@ -503,7 +557,7 @@
                         <div class="badge-wrp d-flex align-items-center gap-1 admin-edit-select " id="category-select">
                             <select id="category" class="form-select" name="category"
                                 data-url="{{ route('admin.ticket.category.change', ['id' => isset($ticket) ? $ticket->id : '0']) }}"
-                                required>
+                                required {{ $isReadOnlyTicket ? 'disabled' : '' }}>
                                 <option selected disabled>{{__('Select Category')}}</option>
 
                                 @foreach ($categoryTree as $category)
@@ -516,22 +570,46 @@
 
                 </li>
                 <li>
+                    @php
+                        $selectedManagerIds = $ticket->assignedManagers->pluck('id')->map(fn ($id) => (int) $id)->all();
+                        if (!empty($ticket->is_assign) && !in_array((int) $ticket->is_assign, $selectedManagerIds, true)) {
+                            $selectedManagerIds[] = (int) $ticket->is_assign;
+                        }
+                        $selectedEmployeeIds = $ticket->assignedEmployees->pluck('id')->map(fn ($id) => (int) $id)->all();
+                        $canUpdateAssignments = auth()->user()->isSuperAdmin() || auth()->user()->isStudioAdmin();
+                    @endphp
                     <label>{{ __('Assign Studio Admin') }} :</label>
                     <div class="badge-wrp assign-select-wrp d-flex align-items-center gap-1">
                         @if (moduleIsActive('OutOfOffice'))
                         @stack('is_available_edit')
                         @else
-                        <select id="agents" class="form-select" name="agent_id"
+                        <select id="agents" class="form-select ticket-assignee-multiselect" name="manager_assignee_ids[]"
                             data-url="{{ route('admin.ticket.assign.change', ['id' => isset($ticket) ? $ticket->id : '0']) }}"
-                            required>
-                            <option selected disabled value="">{{ __('Select Studio Admin') }}</option>
+                            data-placeholder="{{ __('Select Studio Admin') }}"
+                            multiple {{ $canUpdateAssignments && !$isReadOnlyTicket ? '' : 'disabled' }}>
                             @foreach ($users as $agent)
-                            <option value="{{ $agent->id }}" {{ $ticket->is_assign == $agent->id ? 'selected' : '' }}>
+                            <option value="{{ $agent->id }}" {{ in_array((int) $agent->id, $selectedManagerIds, true) ? 'selected' : '' }}>
                                 {{ $agent->name }}
                             </option>
                             @endforeach
                         </select>
                         @endif
+                    </div>
+                    <small class="text-muted">{{ __('The current primary studio admin remains the owner while selected.') }}</small>
+                </li>
+                <li>
+                    <label>{{ __('Assign Employee') }} :</label>
+                    <div class="badge-wrp assign-select-wrp d-flex align-items-center gap-1">
+                        <select id="employee-assignees" class="form-select ticket-assignee-multiselect" name="employee_assignee_ids[]"
+                            data-url="{{ route('admin.ticket.assign.change', ['id' => isset($ticket) ? $ticket->id : '0']) }}"
+                            data-placeholder="{{ __('Select Employee') }}"
+                            multiple {{ $canUpdateAssignments && !$isReadOnlyTicket ? '' : 'disabled' }}>
+                            @foreach ($employees as $employee)
+                            <option value="{{ $employee->id }}" {{ in_array((int) $employee->id, $selectedEmployeeIds, true) ? 'selected' : '' }}>
+                                {{ $employee->name }}
+                            </option>
+                            @endforeach
+                        </select>
                     </div>
                 </li>
             </ul>
@@ -560,6 +638,7 @@
                 {{-- tags addon --}}
                 @stack('tags-popup')
                 {{-- end --}}
+                @if (!$isReadOnlyTicket)
                 <li class="d-flex align-items-center gap-2 justify-content-between">
                     <span> {{ __('Private Note : ') }} </span>
                     <a href="#" title="{{ __('Private Note') }}"
@@ -584,7 +663,8 @@
                         </svg>
                     </a>
                 </li>
-                @if (Auth::user()->isStudioAdmin() && $ticket->status !== 'Escalated')
+                @endif
+                @if (!$isReadOnlyTicket && Auth::user()->isStudioAdmin() && $ticket->status !== 'Escalated')
                 <li class="d-flex align-items-center gap-2 justify-content-between">
                     <span>{{ __('Escalate Ticket') }}</span>
                     <button type="button"

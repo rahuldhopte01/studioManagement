@@ -13,6 +13,7 @@ use App\Models\Ticket;
 use App\Models\User;
 use App\Models\Utility;
 use App\Models\UserCatgory;
+use App\Services\TicketAssignmentService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Session;
@@ -43,7 +44,7 @@ class TicketController extends Controller
             $priorities = applyStudioScope(Priority::where('created_by', creatorId()))->get();
             $settings = getCompanyAllSettings();
             $users = Auth::user()->isSuperAdmin()
-                ? User::whereIn('type', [User::ROLE_STUDIO_ADMIN, 'agent'])->get()
+                ? User::where('tenant_id', currentTenantId())->whereIn('type', [User::ROLE_STUDIO_ADMIN, 'agent'])->get()
                 : getStudioAdminsQuery()->get();
             $ticket = null;
             return view('admin.tickets.create', compact('categories', 'customFields', 'priorities', 'settings', 'categoryTree', 'ticket', 'users', 'isEmployeeCreateMode'));
@@ -104,6 +105,7 @@ class TicketController extends Controller
                 $ticket->is_ticket_assign_to_agent = 'Assigned';
                 $ticket->created_by = $user->id;
                 $ticket->studio_id = $studioId;
+                $ticket->tenant_id = $user->tenant_id ?: currentTenantId($user);
                 $ticket->is_assign = $assignedUser->id;
                 $ticket->priority = $priority->id;
             } else {
@@ -123,6 +125,7 @@ class TicketController extends Controller
                 $ticket->is_ticket_assign_to_agent = $assignedUser ? 'Assigned' : 'Unassigned';
                 $ticket->created_by = Auth::check() ? Auth::user()->id : creatorId();
                 $ticket->studio_id = $studioId;
+                $ticket->tenant_id = currentTenantId();
             }
 
             $ticket->ticket_id = time();
@@ -150,6 +153,7 @@ class TicketController extends Controller
             }
             $ticket->attachments = json_encode($data);
             $ticket->save();
+            app(TicketAssignmentService::class)->ensurePrimaryManagerAssignment($ticket);
 
             // Find the Agents based on selected Category.
             // $agent = getRandomAgent($request->category);

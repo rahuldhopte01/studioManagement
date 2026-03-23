@@ -25,6 +25,81 @@
 @endsection
 @section('content')
     <div class="row">
+        @if(isset($listSummary))
+            <div class="col-12">
+                <div class="row g-3 mb-4">
+                    <div class="col-md-3 col-sm-6">
+                        <div class="card">
+                            <div class="card-body">
+                                <small class="text-muted">{{ __('Visible Scope') }}</small>
+                                <h6 class="mb-0">{{ __($listSummary['scope_label'] ?? 'Users') }}</h6>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-3 col-sm-6">
+                        <div class="card">
+                            <div class="card-body">
+                                <small class="text-muted">
+                                    {{ auth()->user()->isSuperAdmin() ? __('All Tenant Users') : __('Assigned Employees') }}
+                                </small>
+                                <h4 class="mb-0">{{ $listSummary['visible_count'] ?? 0 }}</h4>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-3 col-sm-6">
+                        <div class="card">
+                            <div class="card-body">
+                                <small class="text-muted">{{ __('Licensed Active Users') }}</small>
+                                <h4 class="mb-0">{{ $listSummary['licensed_active_users'] ?? 0 }}</h4>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-3 col-sm-6">
+                        <div class="card">
+                            <div class="card-body">
+                                <small class="text-muted">{{ __('Disabled / No Login') }}</small>
+                                <h4 class="mb-0">{{ $listSummary['disabled_or_unlicensed_users'] ?? 0 }}</h4>
+                            </div>
+                        </div>
+                    </div>
+                    @if(auth()->user()->isSuperAdmin())
+                        <div class="col-md-3 col-sm-6">
+                            <div class="card">
+                                <div class="card-body">
+                                    <small class="text-muted">{{ __('Studio Managers') }}</small>
+                                    <h4 class="mb-0">{{ $listSummary['studio_admin_users'] ?? 0 }}</h4>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-3 col-sm-6">
+                            <div class="card">
+                                <div class="card-body">
+                                    <small class="text-muted">{{ __('Employees') }}</small>
+                                    <h4 class="mb-0">{{ $listSummary['employee_users'] ?? 0 }}</h4>
+                                </div>
+                            </div>
+                        </div>
+                    @else
+                        <div class="col-md-3 col-sm-6">
+                            <div class="card">
+                                <div class="card-body">
+                                    <small class="text-muted">{{ __('Employee Allocation') }}</small>
+                                    <h4 class="mb-0">{{ $listSummary['employee_limit'] ?? 0 }}</h4>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-3 col-sm-6">
+                            <div class="card">
+                                <div class="card-body">
+                                    <small class="text-muted">{{ __('Available Slots') }}</small>
+                                    <h4 class="mb-0">{{ $listSummary['employee_available'] ?? 0 }}</h4>
+                                </div>
+                            </div>
+                        </div>
+                    @endif
+                </div>
+            </div>
+        @endif
         <div class="col-xl-12">
             <div class="card">
                 <div class="card-body table-border-style">

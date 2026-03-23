@@ -15,7 +15,10 @@ use Illuminate\Http\Request;
 use App\Models\Utility;
 use App\Models\LoginDetails;
 use App\Models\Role;
+use App\Models\StudioManagerAllocation;
 use App\Models\SubCategory;
+use App\Services\NotificationCenterService;
+use App\Services\TenantUserOwnershipService;
 use DateTime;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
@@ -28,7 +31,7 @@ use Illuminate\Support\Str;
 
 class UserController extends Controller
 {
-    public function __construct()
+    public function __construct(private TenantUserOwnershipService $tenantUserOwnershipService)
     {
         // $this->middleware('2fa');
         // $this->authorizeResource(User::class);
@@ -39,13 +42,33 @@ class UserController extends Controller
     {
         if (Auth::user()->isAbleTo('user manage')) {
             $users = User::query()
+                ->when(currentTenantId(), function ($query, $tenantId) {
+                    $query->where('tenant_id', $tenantId);
+                })
                 ->when(Auth::user()->isSuperAdmin(), function ($query) {
                     $query->orderBy('studio_id');
                 }, function ($query) {
-                    $query->where('studio_id', currentStudioId());
+                    $query->where('studio_id', currentStudioId())
+                        ->where('parent', Auth::id())
+                        ->whereIn('type', [User::ROLE_EMPLOYEE, 'customer']);
                 })
                 ->get();
-            return view('admin.users.index', compact('users'));
+            $listSummary = Auth::user()->isSuperAdmin()
+                ? array_merge(tenantUserSummary(), [
+                    'scope_label' => __('All tenant users'),
+                    'visible_count' => $users->count(),
+                ])
+                : [
+                    'scope_label' => __('Employees assigned to you'),
+                    'visible_count' => $users->count(),
+                    'all_users' => $users->count(),
+                    'licensed_active_users' => $users->where('is_enable_login', 1)->count(),
+                    'disabled_or_unlicensed_users' => $users->where('is_enable_login', 0)->count(),
+                    'employee_limit' => managerEmployeeLimit(),
+                    'employee_available' => managerAvailableEmployeeSlots(),
+                ];
+
+            return view('admin.users.index', compact('users', 'listSummary'));
         } else {
             return redirect()->back()->with('error', 'Permission Denied.');
         }
@@ -63,7 +86,7 @@ class UserController extends Controller
                 })
                 ->get();
             $studios = Auth::user()->isSuperAdmin()
-                ? Studio::query()->orderBy('name')->get()
+                ? Studio::query()->where('tenant_id', currentTenantId())->orderBy('name')->get()
                 : collect([Auth::user()->studio])->filter();
             return view('admin.users.create', compact('roles', 'studios'));
         } else {
@@ -83,6 +106,7 @@ class UserController extends Controller
                 'name'    => 'required|string|max:255',
                 'email'   => 'required|string|email|max:255|unique:users',
                 'role' => 'required',
+                'studio_id' => Auth::user()->isSuperAdmin() ? 'required|exists:studios,id' : 'nullable',
             ]);
             if ($request->avatar) {
                 $request->validate([
@@ -99,16 +123,50 @@ class UserController extends Controller
             $role = Role::where('id', $request->role)->first();
             $settings  = getCompanyAllSettings(creatorId());
             $studioId = Auth::user()->isSuperAdmin() ? ($request->studio_id ?: defaultStudioId()) : currentStudioId();
+            $tenantId = currentTenantId();
+            $roleName = $role?->name;
+            $loginEnabled = $request->password_switch == 'on';
+            $employeeLimit = max((int) $request->input('employee_limit', 0), 0);
+            $parentId = Auth::id();
+
+            if (Auth::user()->isSuperAdmin() && in_array($roleName, [User::ROLE_EMPLOYEE, 'customer'], true)) {
+                $defaultManager = $this->tenantUserOwnershipService->resolveDefaultStudioManager((int) $studioId, (int) $tenantId);
+                if (!$defaultManager) {
+                    return redirect()->back()->with('error', __('A login-enabled studio manager is required in the selected studio before you can create employees there.'))->withInput();
+                }
+
+                $parentId = $defaultManager->id;
+            }
+
+            if ($loginEnabled && roleConsumesTenantSeat($roleName) && !tenantCanConsumeSeat($tenantId)) {
+                return redirect()->back()->with('error', __('No tenant seats are available. Please upgrade the subscription first.'))->withInput();
+            }
+
+            if ($loginEnabled && Auth::user()->isStudioAdmin() && $roleName === User::ROLE_EMPLOYEE && !managerCanCreateEmployee(Auth::id())) {
+                return redirect()->back()->with('error', __('Your employee allocation limit has been reached. Request more seats from your tenant owner.'))->withInput();
+            }
+
+            if (Auth::user()->isSuperAdmin() && $roleName === User::ROLE_STUDIO_ADMIN) {
+                $otherAdminSeats = tenantActiveStudioAdminSeats($tenantId);
+                $otherEmployeeAllocations = tenantAllocatedEmployeeSeats($tenantId);
+                $futureAdminSeats = $otherAdminSeats + ($loginEnabled ? 1 : 0);
+
+                if (($futureAdminSeats + $otherEmployeeAllocations + $employeeLimit) > tenantPurchasedSeats($tenantId)) {
+                    return redirect()->back()->with('error', __('This manager allocation exceeds the tenant seat capacity.'))->withInput();
+                }
+            }
+
             $user = new User();
             $user->name = $request->name;
             $user->email = $request->email;
             $user->mobile_number = $request->mobile_no;
-            $user->parent = Auth::id();
+            $user->parent = $parentId;
             $user->is_enable_login = $request->password_switch == 'on' ? '1' : '0';
             $user->type = isset($role) ? $role->name : '';
             $user->lang = isset($settings['default_language']) ? $settings['default_language'] : 'en';
             $user->created_by = creatorId();
             $user->studio_id = $studioId;
+            $user->tenant_id = $tenantId;
             if ($user->is_enable_login) {
                 $initialPassword = $request->filled('password') ? $request->password : Str::random(32);
                 $user->password = Hash::make($initialPassword);
@@ -135,6 +193,18 @@ class UserController extends Controller
             if ($role) {
                 $user->addRole($role);
             }
+            if ($user->type === User::ROLE_STUDIO_ADMIN) {
+                StudioManagerAllocation::updateOrCreate(
+                    [
+                        'tenant_id' => $tenantId,
+                        'studio_admin_user_id' => $user->id,
+                    ],
+                    [
+                        'employee_limit' => $employeeLimit,
+                        'allocated_by_user_id' => Auth::id(),
+                    ]
+                );
+            }
             event(new CreateUser($user, $request));
 
             $resp = null;
@@ -147,6 +217,7 @@ class UserController extends Controller
                 if ($inviteEnabled) {
                     $inviteData = Utility::buildNewUserInviteData($user);
                     $resp = Utility::sendEmailTemplate(Utility::NEW_USER_TEMPLATE_ACTION, [$user->id => $user->email], $inviteData);
+                    app(NotificationCenterService::class)->notifyNewUserInviteCreated($user);
 
                     if (!empty($resp['is_success'])) {
                         $message .= '<br><span class="text-success">' . __('Invite email sent successfully.') . '</span>';
@@ -168,7 +239,7 @@ class UserController extends Controller
     public function edit(User $user)
     {
         if (Auth::user()->isAbleTo('user edit')) {
-            if (!Auth::user()->isSuperAdmin() && $user->studio_id != currentStudioId()) {
+            if (!$this->canManageUser($user)) {
                 return redirect()->back()->with('error', 'Permission Denied.');
             }
             $categories = Category::where('created_by', creatorId())->get();
@@ -180,9 +251,10 @@ class UserController extends Controller
                 })
                 ->get();
             $studios = Auth::user()->isSuperAdmin()
-                ? Studio::query()->orderBy('name')->get()
+                ? Studio::query()->where('tenant_id', currentTenantId())->orderBy('name')->get()
                 : collect([Auth::user()->studio])->filter();
-            return view('admin.users.edit', compact('user', 'roles', 'categories', 'studios'));
+            $managerAllocation = $user->type === User::ROLE_STUDIO_ADMIN ? managerAllocation($user->id) : null;
+            return view('admin.users.edit', compact('user', 'roles', 'categories', 'studios', 'managerAllocation'));
         } else {
             return redirect()->back()->with('error', 'Permission Denied.');
         }
@@ -191,7 +263,7 @@ class UserController extends Controller
     public function update(Request $request, User $user)
     {
         if (Auth::user()->isAbleTo('user edit')) {
-            if (!Auth::user()->isSuperAdmin() && $user->studio_id != currentStudioId()) {
+            if (!$this->canManageUser($user)) {
                 return redirect()->back()->with('error', 'Permission Denied.');
             }
             $request->validate([
@@ -203,14 +275,67 @@ class UserController extends Controller
                     }),
 
                 ],
+                'studio_id' => Auth::user()->isSuperAdmin() ? 'required|exists:studios,id' : 'nullable',
             ]);
             $role = Role::where('id', $request->role)->first();
             $studioId = Auth::user()->isSuperAdmin() ? ($request->studio_id ?: $user->studio_id ?: defaultStudioId()) : currentStudioId();
+            $tenantId = $user->tenant_id ?: currentTenantId();
+            $newRoleName = $role?->name;
+            $newLoginEnabled = $request->password_switch === 'on' ? 1 : (int) $user->is_enable_login;
+            $previousConsumesSeat = (int) $user->is_enable_login === 1 && roleConsumesTenantSeat($user->type);
+            $newConsumesSeat = (int) $newLoginEnabled === 1 && roleConsumesTenantSeat($newRoleName);
+            $additionalSeatRequired = $newConsumesSeat && !$previousConsumesSeat ? 1 : 0;
+            $employeeLimit = max((int) $request->input('employee_limit', 0), 0);
+            $resolvedManagerId = $user->parent;
+
+            if (Auth::user()->isSuperAdmin() && in_array($newRoleName, [User::ROLE_EMPLOYEE, 'customer'], true)) {
+                $currentParent = $user->parentUser;
+                $currentManagerValid = $currentParent
+                    && $currentParent->id !== Auth::id()
+                    && $currentParent->tenant_id === $tenantId
+                    && $currentParent->studio_id === $studioId
+                    && $currentParent->is_enable_login == 1
+                    && $currentParent->isStudioAdmin();
+
+                if (!$currentManagerValid || (int) $user->studio_id !== (int) $studioId) {
+                    $defaultManager = $this->tenantUserOwnershipService->resolveDefaultStudioManager((int) $studioId, (int) $tenantId, (int) $user->id);
+                    if (!$defaultManager) {
+                        return redirect()->back()->with('error', __('A login-enabled studio manager is required in the selected studio before you can assign this employee there.'))->withInput();
+                    }
+
+                    $resolvedManagerId = $defaultManager->id;
+                }
+            } elseif (Auth::user()->isStudioAdmin() && in_array($newRoleName, [User::ROLE_EMPLOYEE, 'customer'], true)) {
+                $resolvedManagerId = Auth::id();
+            } elseif (Auth::user()->isSuperAdmin() && $newRoleName === User::ROLE_STUDIO_ADMIN) {
+                $resolvedManagerId = Auth::id();
+            }
+
+            if ($additionalSeatRequired && !tenantCanConsumeSeat($tenantId, 1, $user->id)) {
+                return redirect()->back()->with('error', __('No tenant seats are available. Please upgrade the subscription first.'))->withInput();
+            }
+
+            if (Auth::user()->isStudioAdmin() && $newRoleName === User::ROLE_EMPLOYEE && $newConsumesSeat && !$previousConsumesSeat && !managerCanCreateEmployee(Auth::id(), 1, $user->id)) {
+                return redirect()->back()->with('error', __('Your employee allocation limit has been reached. Request more seats from your tenant owner.'))->withInput();
+            }
+
+            if (Auth::user()->isSuperAdmin() && $newRoleName === User::ROLE_STUDIO_ADMIN) {
+                $otherAllocated = tenantAllocatedEmployeeSeats($tenantId, $user->id);
+                $otherAdminSeats = tenantActiveStudioAdminSeats($tenantId, $user->id);
+                $futureAdminSeats = $otherAdminSeats + ($newConsumesSeat ? 1 : 0);
+                if (($futureAdminSeats + $otherAllocated + $employeeLimit) > tenantPurchasedSeats($tenantId)) {
+                    return redirect()->back()->with('error', __('This manager allocation exceeds the tenant seat capacity.'))->withInput();
+                }
+            }
+
             $user->name  = $request->name;
             $user->email = $request->email;
             $user->mobile_number = $request->mobile_no;
             $user->type = isset($role) ? $role->name : '';
+            $user->parent = $resolvedManagerId;
             $user->studio_id = $studioId;
+            $user->tenant_id = $tenantId;
+            $user->is_enable_login = $newLoginEnabled;
 
 
             if ($request->hasfile('avatar')) {
@@ -240,6 +365,20 @@ class UserController extends Controller
             if ($role) {
                 $user->roles()->sync($role);
             }
+            if ($user->type === User::ROLE_STUDIO_ADMIN) {
+                StudioManagerAllocation::updateOrCreate(
+                    [
+                        'tenant_id' => $tenantId,
+                        'studio_admin_user_id' => $user->id,
+                    ],
+                    [
+                        'employee_limit' => $employeeLimit,
+                        'allocated_by_user_id' => Auth::id(),
+                    ]
+                );
+            } else {
+                StudioManagerAllocation::query()->where('studio_admin_user_id', $user->id)->delete();
+            }
             return redirect()->route('admin.users')->with('success', __('User Updated Successfully'));
         } else {
             return redirect()->back()->with('error', 'Permission Denied.');
@@ -250,12 +389,15 @@ class UserController extends Controller
     public function destroy(User $user)
     {
         if (Auth::user()->isAbleTo('user delete')) {
-            if (!Auth::user()->isSuperAdmin() && $user->studio_id != currentStudioId()) {
+            if (!$this->canManageUser($user)) {
                 return redirect()->back()->with('error', 'Permission Denied.');
             }
             event(new DestroyUser($user));
             // delete the role of the user role_user table
             $user->roles()->detach();
+            if ($user->type === User::ROLE_STUDIO_ADMIN) {
+                StudioManagerAllocation::query()->where('studio_admin_user_id', $user->id)->delete();
+            }
             if ($user->avatar) {
                 $removeImage = deleteFile($user->avatar);
             }
@@ -360,7 +502,7 @@ class UserController extends Controller
         if (Auth::user()->isAbleTo('user login manage')) {
             $eId = Crypt::decrypt($id);
             $user = User::find($eId);
-            if (!$user || (!Auth::user()->isSuperAdmin() && $user->studio_id != currentStudioId())) {
+            if (!$user || !$this->canManageUser($user)) {
                 return redirect()->back()->with('error', 'Permission Denied.');
             }
             if ($user->is_enable_login == 1) {
@@ -368,6 +510,12 @@ class UserController extends Controller
                 $user->save();
                 return redirect()->route('admin.users')->with('success', 'User login disable successfully.');
             } else {
+                if (roleConsumesTenantSeat($user->type) && !tenantCanConsumeSeat($user->tenant_id, 1, $user->id)) {
+                    return redirect()->route('admin.users')->with('error', __('No tenant seats are available. Please upgrade the subscription first.'));
+                }
+                if ($user->isEmployee() && Auth::user()->isStudioAdmin() && !managerCanCreateEmployee(Auth::id(), 1, $user->id)) {
+                    return redirect()->route('admin.users')->with('error', __('Your employee allocation limit has been reached. Request more seats from your tenant owner.'));
+                }
                 $user->is_enable_login = 1;
                 $user->save();
                 return redirect()->route('admin.users')->with('success', 'User login enable successfully.');
@@ -382,7 +530,7 @@ class UserController extends Controller
         if (Auth::user()->isAbleTo('user login manage') || Auth::user()->isAbleTo('user reset password')) {
             $eId  = Crypt::decrypt($id);
             $user = User::find($eId);
-            if (!$user || (!Auth::user()->isSuperAdmin() && $user->studio_id != currentStudioId())) {
+            if (!$user || !$this->canManageUser($user)) {
                 return response()->json(['error' => 'Permission Denied.'], 401);
             }
 
@@ -411,7 +559,7 @@ class UserController extends Controller
             }
 
             $user      = User::where('id', $id)->first();
-            if (!$user || (!Auth::user()->isSuperAdmin() && $user->studio_id != currentStudioId())) {
+            if (!$user || !$this->canManageUser($user)) {
                 return redirect()->back()->with('error', 'Permission Denied.');
             }
             $user->forceFill([
@@ -445,6 +593,25 @@ class UserController extends Controller
         } else {
             return redirect()->back()->with('error', 'Permission Denied.');
         }
+    }
+
+    private function canManageUser(?User $user): bool
+    {
+        if (!$user || !$user->tenant_id || $user->tenant_id !== currentTenantId()) {
+            return false;
+        }
+
+        if (Auth::user()->isSuperAdmin()) {
+            return true;
+        }
+
+        if (!Auth::user()->isStudioAdmin()) {
+            return false;
+        }
+
+        return $user->studio_id == currentStudioId()
+            && (int) $user->parent === (int) Auth::id()
+            && in_array($user->type, [User::ROLE_EMPLOYEE, 'customer'], true);
     }
 
 

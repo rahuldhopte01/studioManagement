@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\Studio;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
@@ -15,6 +16,80 @@ class PermissionTableSeeder extends Seeder
     public function run(): void
     {
         $studioId = Studio::query()->orderBy('id')->value('id');
+        $tenantId = Tenant::query()->orderBy('id')->value('id');
+
+        $ensureRole = function (string $name, int $createdBy = 0): Role {
+            $role = Role::where('name', $name)->where('guard_name', 'web')->first();
+            if (!$role) {
+                $role = Role::create([
+                    'name' => $name,
+                    'created_by' => $createdBy,
+                ]);
+            }
+
+            return $role;
+        };
+
+        $ensurePermission = function (string $name, int $createdBy = 0, string $module = 'General'): Permission {
+            $permission = Permission::where('name', $name)->first();
+            if (!$permission) {
+                $permission = Permission::create([
+                    'name' => $name,
+                    'guard_name' => 'web',
+                    'module' => $module,
+                    'created_by' => $createdBy,
+                ]);
+            }
+
+            return $permission;
+        };
+
+        $assignRoleToUsersByType = function (string $type, Role $role): void {
+            User::where('type', $type)->get()->each(function (User $user) use ($role) {
+                if (!$user->hasRole($role->name)) {
+                    $user->addRole($role);
+                }
+            });
+        };
+
+        $platformOwner = User::where('type', User::ROLE_PLATFORM_OWNER)->first();
+        if (empty($platformOwner)) {
+            $platformOwner = new User();
+            $platformOwner->name = 'Platform Owner';
+            $platformOwner->email = 'platformowner@example.com';
+            $platformOwner->password = Hash::make(1234);
+            $platformOwner->avatar = 'uploads/users-avatar/avatar.png';
+            $platformOwner->parent = 0;
+            $platformOwner->type = User::ROLE_PLATFORM_OWNER;
+            $platformOwner->mobile_number = '+491000000000';
+            $platformOwner->is_enable_login = 1;
+            $platformOwner->lang = 'en';
+            $platformOwner->created_by = 0;
+            $platformOwner->studio_id = $studioId;
+            $platformOwner->tenant_id = null;
+            $platformOwner->save();
+        }
+
+        $platformOwnerRole = $ensureRole(User::ROLE_PLATFORM_OWNER, 0);
+
+        $platformPermissions = [
+            'platform dashboard manage',
+            'platform tenant manage',
+            'platform plan manage',
+            'platform top-up-product manage',
+            'platform billing manage',
+            'platform analytics manage',
+            'platform settings manage',
+            'platform subscription manage',
+        ];
+        foreach ($platformPermissions as $value) {
+            $permission = $ensurePermission($value, 0, 'Platform');
+            if (!$platformOwnerRole->hasPermission($value)) {
+                $platformOwnerRole->givePermission($permission);
+            }
+        }
+        $assignRoleToUsersByType(User::ROLE_PLATFORM_OWNER, $platformOwnerRole);
+
         $admin = User::where('type', User::ROLE_SUPER_ADMIN)->first();
         if (empty($admin)) {
             $admin = new User();
@@ -29,20 +104,11 @@ class PermissionTableSeeder extends Seeder
             $admin->lang =  'en';
             $admin->created_by =  0;
             $admin->studio_id = $studioId;
+            $admin->tenant_id = $tenantId;
             $admin->save();
-
-            $role = Role::where('name', User::ROLE_SUPER_ADMIN)->where('guard_name', 'web')->exists();
-            if (!$role) {
-                $adminRole = Role::create(
-                    [
-                        'name' => User::ROLE_SUPER_ADMIN,
-                        'created_by' => 0,
-                    ]
-                );
-            }
-            $adminRole = Role::where('name', User::ROLE_SUPER_ADMIN)->first();
-            $admin->addRole($adminRole);
         }
+        $adminRole = $ensureRole(User::ROLE_SUPER_ADMIN, 0);
+        $assignRoleToUsersByType(User::ROLE_SUPER_ADMIN, $adminRole);
         $adminPermission = [
             'studio manage',
             'studio create',
@@ -103,6 +169,12 @@ class PermissionTableSeeder extends Seeder
             'notice-board show',
             'notice-board edit',
             'notice-board delete',
+            // SaaS billing
+            'billing manage',
+            'billing checkout',
+            'seat-request manage',
+            'seat-request approve',
+            'seat-request reject',
             // knowledgebase category
             'knowledgebase-category manage',
             'knowledgebase-category create',
@@ -140,33 +212,16 @@ class PermissionTableSeeder extends Seeder
             'custom field edit',
             'custom field delete',
         ];
-        $adminRole = Role::where('name', User::ROLE_SUPER_ADMIN)->first();
         if (!empty($adminRole)) {
             foreach ($adminPermission as $key => $value) {
-                $permission = Permission::where('name', $value)->first();
-                if (empty($permission)) {
-                    $permission = Permission::create([
-                        'name' => $value,
-                        'guard_name' => 'web',
-                        'module' => 'General',
-                        'created_by' => $admin->id
-                    ]);
-                }
+                $permission = $ensurePermission($value, $admin->id, 'General');
                 if (!$adminRole->hasPermission($value)) {
                     $adminRole->givePermission($permission);
                 }
             }
         }
 
-        $studioAdminExists = Role::where('name', User::ROLE_STUDIO_ADMIN)->where('guard_name', 'web')->exists();
-        if (!$studioAdminExists) {
-            $agentRole  = Role::create(
-                [
-                    'name' => User::ROLE_STUDIO_ADMIN,
-                    'created_by' => $admin->id,
-                ]
-            );
-        }
+        $agentRole = $ensureRole(User::ROLE_STUDIO_ADMIN, $admin->id);
         $agentPermissions = [
             // dashboard
             'dashboard manage',
@@ -198,48 +253,22 @@ class PermissionTableSeeder extends Seeder
             'contact-diary show',
             'notice-board manage',
             'notice-board show',
+            'seat-request manage',
+            'seat-request create',
         ];
 
-        $agentRole = Role::Where('name', User::ROLE_STUDIO_ADMIN)->first();
         if (!empty($agentRole)) {
             foreach ($agentPermissions as $key => $value) {
-                $permission = Permission::Where('name', $value)->first();
-                if (empty($permission)) {
-                    $permission = Permission::create([
-                        'name' => $value,
-                        'guard_name' => 'web',
-                        'module' => 'General',
-                        'created_by' => $admin->id
-                    ]);
-                }
+                $permission = $ensurePermission($value, $admin->id, 'General');
 
                 if (!$agentRole->hasPermission($value)) {
                     $agentRole->givePermission($permission);
                 }
             }
         }
+        $assignRoleToUsersByType(User::ROLE_STUDIO_ADMIN, $agentRole);
 
-
-        $agent = User::where('type', User::ROLE_STUDIO_ADMIN)->first();
-
-        try {
-            $assigned_role = $agent->roles->first();
-        } catch (\Exception $e) {
-            $assigned_role = null;
-        }
-        if (!$assigned_role && !empty($agent)) {
-            $agent->addRole($agentRole);
-        }
-
-        $employeeExists = Role::where('name', User::ROLE_EMPLOYEE)->where('guard_name', 'web')->exists();
-        if (!$employeeExists) {
-            $employeeRole = Role::create(
-                [
-                    'name' => User::ROLE_EMPLOYEE,
-                    'created_by' => $admin->id,
-                ]
-            );
-        }
+        $employeeRole = $ensureRole(User::ROLE_EMPLOYEE, $admin->id);
 
         $employeePermissions = [
             'notice-board manage',
@@ -249,25 +278,19 @@ class PermissionTableSeeder extends Seeder
             'ticket show',
             'ticket reply',
             'user profile manage',
+            'seat-request manage',
+            'seat-request create',
         ];
 
-        $employeeRole = Role::where('name', User::ROLE_EMPLOYEE)->first();
         if (!empty($employeeRole)) {
             foreach ($employeePermissions as $value) {
-                $permission = Permission::where('name', $value)->first();
-                if (empty($permission)) {
-                    $permission = Permission::create([
-                        'name' => $value,
-                        'guard_name' => 'web',
-                        'module' => 'General',
-                        'created_by' => $admin->id,
-                    ]);
-                }
+                $permission = $ensurePermission($value, $admin->id, 'General');
 
                 if (!$employeeRole->hasPermission($value)) {
                     $employeeRole->givePermission($permission);
                 }
             }
         }
+        $assignRoleToUsersByType(User::ROLE_EMPLOYEE, $employeeRole);
     }
 }

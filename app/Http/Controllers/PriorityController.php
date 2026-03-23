@@ -40,6 +40,7 @@ class PriorityController extends Controller
             $priority->color = $request->color;
             $priority->created_by = creatorId();
             $priority->studio_id = currentStudioId();
+            $priority->tenant_id = currentTenantId();
             $priority->save();
 
             return redirect()->route('admin.priority.index')->with('success', __('Priority created successfully'));

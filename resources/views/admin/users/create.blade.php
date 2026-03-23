@@ -45,7 +45,7 @@
                                         <select name="role" id="role"
                                             class="form-control  {{ $errors->has('role') ? ' is-invalid' : '' }}" required>
                                             @foreach ($roles as $key => $role)
-                                                <option value="{{ $role->id }}" {{old('role') == $role->id ? 'selected' : '' }}>{{ $role->name }}</option>
+                                                <option value="{{ $role->id }}" data-role-name="{{ $role->name }}" {{old('role') == $role->id ? 'selected' : '' }}>{{ $role->name }}</option>
                                             @endforeach
                                         </select>
                                         <div class="invalid-feedback">
@@ -65,6 +65,18 @@
                                         </select>
                                         <div class="invalid-feedback">
                                             {{ $errors->first('studio_id') }}
+                                        </div>
+                                    </div>
+                                    @endif
+                                    @if(auth()->user()->isSuperAdmin())
+                                    <div class="form-group col-12 manager-allocation-group d-none">
+                                        <label class="form-label">{{ __('Employee seat allocation for this studio manager') }}</label>
+                                        <input type="number" min="0" step="1" name="employee_limit"
+                                            value="{{ old('employee_limit', 0) }}"
+                                            class="form-control {{ $errors->has('employee_limit') ? ' is-invalid' : '' }}">
+                                        <small class="d-block text-muted mt-2">{{ __('This reserves employee seats from the tenant plan for the studio manager.') }}</small>
+                                        <div class="invalid-feedback">
+                                            {{ $errors->first('employee_limit') }}
                                         </div>
                                     </div>
                                     @endif
@@ -514,6 +526,7 @@
 @push('scripts')
     <script>
         $(document).ready(function() {
+            toggleManagerAllocationField();
             var passwordSwitch = $('#password_switch').is(':checked');
             if (passwordSwitch == true) {
 
@@ -522,6 +535,19 @@
                 $('.ps_div').addClass('d-none');
 
             }
+        });
+
+        function toggleManagerAllocationField() {
+            var selectedRole = $('#role option:selected').data('role-name');
+            if (selectedRole === 'studio_admin') {
+                $('.manager-allocation-group').removeClass('d-none');
+            } else {
+                $('.manager-allocation-group').addClass('d-none');
+            }
+        }
+
+        $(document).on('change', '#role', function() {
+            toggleManagerAllocationField();
         });
 
         $(document).on('change', '#password_switch', function() {

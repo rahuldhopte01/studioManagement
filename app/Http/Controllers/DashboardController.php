@@ -22,47 +22,51 @@ class DashboardController extends Controller
 
     public function index(Request $request)
     {
-        if (Auth::user()->isAbleTo('dashboard manage')) {
-            if (Auth::user()->isEmployee()) {
-                return redirect()->route('admin.new.chat');
+        abort_unless(canAccessTenantDashboard(Auth::user()), 403, 'Permission Denied.');
+
+        if (Auth::user()->isSuperAdmin()) {
+            syncTenantStorageUsage(currentTenantId());
+            $tenantSeatSummary = tenantSeatSummary();
+            $tenantStorageSummary = tenantStorageSummary();
+            $tenantUserSummary = tenantUserSummary();
+            $tenantSyncDiagnostics = tenantUserSyncDiagnostics();
+            $openStatuses = ['New Ticket', 'On Hold', 'In Progress', 'Waiting for Employee', 'Escalated'];
+
+            // Check Migrations For Updater
+            $alreadyRunnedMigrations = DB::table('migrations')->pluck('migration');
+            $getAllModules = AddOnFacade::allModules();
+            $baseMigrationsFiles = collect(File::glob(database_path('migrations/*.php')))
+                ->map(function ($path) {
+                    return File::name($path);
+                });
+
+            foreach ($getAllModules as $key => $module) {
+                $directory = "packages/workdo/" . $module->name . "/src/Database/Migrations";
+                $modulesMigrations = collect(File::glob("{$directory}/*.php"))->map(function ($path) {
+                    return File::name($path);
+                });
+
+                // Merge Modules Migrations files with basecode migrations files collection
+                $baseMigrationsFiles = $baseMigrationsFiles->merge($modulesMigrations);
+            }
+            // Count Total Pending Migrations
+            $pendingMigrations = $baseMigrationsFiles->diff($alreadyRunnedMigrations);
+            if (count($pendingMigrations) > 0) {
+                return redirect()->route('LaravelUpdater::welcome');
             }
 
-            if (Auth::user()->isSuperAdmin()) {
-                $openStatuses = ['New Ticket', 'On Hold', 'In Progress', 'Waiting for Employee', 'Escalated'];
 
-                // Check Migrations For Updater
-                $alreadyRunnedMigrations = DB::table('migrations')->pluck('migration');
-                $getAllModules = AddOnFacade::allModules();
-                $baseMigrationsFiles = collect(File::glob(database_path('migrations/*.php')))
-                    ->map(function ($path) {
-                        return File::name($path);
-                    });
-
-                foreach ($getAllModules as $key => $module) {
-                    $directory = "packages/workdo/" . $module->name . "/src/Database/Migrations";
-                    $modulesMigrations = collect(File::glob("{$directory}/*.php"))->map(function ($path) {
-                        return File::name($path);
-                    });
-
-                    // Merge Modules Migrations files with basecode migrations files collection
-                    $baseMigrationsFiles = $baseMigrationsFiles->merge($modulesMigrations);
-                }
-                // Count Total Pending Migrations
-                $pendingMigrations = $baseMigrationsFiles->diff($alreadyRunnedMigrations);
-                if (count($pendingMigrations) > 0) {
-                    return redirect()->route('LaravelUpdater::welcome');
-                }
-
-
-                $categories = Category::count();
-                $open_ticket = Ticket::whereIn('status', $openStatuses)->count();
-                $close_ticket = Ticket::where('status', '=', 'Closed')->count();
-                $agents = User::whereIn('type', [User::ROLE_STUDIO_ADMIN, 'agent'])->count();
+            $categories = Category::where('tenant_id', currentTenantId())->count();
+            $open_ticket = Ticket::where('tenant_id', currentTenantId())->whereIn('status', $openStatuses)->count();
+            $close_ticket = Ticket::where('tenant_id', currentTenantId())->where('status', '=', 'Closed')->count();
+            $resolved_ticket = Ticket::where('tenant_id', currentTenantId())->where('status', '=', 'Resolved')->count();
+            $agents = User::where('tenant_id', currentTenantId())->whereIn('type', [User::ROLE_STUDIO_ADMIN, 'agent'])->count();
 
                 // Category Wise Total Ticket Number Chart
                 // $categoriesChart = Category::withCount('getTickets')->get();
 
-                $categoriesChart = Category::withCount('getTickets')->whereHas('getTickets', function ($query) {
+                $categoriesChart = Category::where('tenant_id', currentTenantId())->withCount('getTickets')->whereHas('getTickets', function ($query) {
+                    $query->where('tenant_id', currentTenantId());
                     $query->whereColumn('tickets.category_id', 'categories.id');
                 })->get();
 
@@ -74,11 +78,11 @@ class DashboardController extends Controller
                 }
                 // Yearly Ticket Chart
                 $monthData = $this->buildMonthlyTicketChartData(
-                    Ticket::query()->where('created_at', '>', now()->subYear())->get(['created_at'])
+                    Ticket::query()->where('tenant_id', currentTenantId())->where('created_at', '>', now()->subYear())->get(['created_at'])
                 );
 
                 // Ticket Status wise Chart
-                $statusChart = Ticket::all()->groupBy('status')->map(function ($tickets) {
+                $statusChart = Ticket::where('tenant_id', currentTenantId())->get()->groupBy('status')->map(function ($tickets) {
                     return $tickets->count();
                 });
                 $statusData = [
@@ -91,7 +95,9 @@ class DashboardController extends Controller
                 }
 
                 // Priority Wise Chart
-                $priorityChart = Priority::withCount('getAllTickets')->get();
+                $priorityChart = Priority::where('tenant_id', currentTenantId())->withCount(['getAllTickets' => function ($query) {
+                    $query->where('tenant_id', currentTenantId());
+                }])->get();
                 $priorityData = [
                     'name' => [],
                     'color' => [],
@@ -104,7 +110,7 @@ class DashboardController extends Controller
                 }
 
                 // Total Number of Tickets Assign to the Agents.
-                $allAgents = User::withCount('getAssignTickets')->whereIn('type', [User::ROLE_STUDIO_ADMIN, 'agent'])->get();
+                $allAgents = User::where('tenant_id', currentTenantId())->withCount('getAssignTickets')->whereIn('type', [User::ROLE_STUDIO_ADMIN, 'agent'])->get();
                 $agentNames = [];
                 $totalTicketCount = [];
                 foreach ($allAgents as $agent) {
@@ -116,14 +122,44 @@ class DashboardController extends Controller
                     'ticket_counts' => $totalTicketCount
                 ];
 
+                $subscriptionSummary = [
+                    'plan_name' => optional(activeTenantSubscription())->plan?->name ?? __('No active plan'),
+                    'seat_usage' => $tenantSeatSummary['used'],
+                    'seat_limit' => $tenantSeatSummary['purchased'],
+                    'seat_available' => $tenantSeatSummary['available'],
+                    'manager_seats_used' => $tenantSeatSummary['manager_seats_used'],
+                    'employee_seats_used' => $tenantSeatSummary['employee_seats_used'],
+                    'allocated_employee_seats' => $tenantSeatSummary['allocated_employee_seats'],
+                    'allocatable_employee_seats' => $tenantSeatSummary['allocatable_employee_seats'],
+                    'storage_used_bytes' => $tenantStorageSummary['used_bytes'],
+                    'storage_limit_bytes' => $tenantStorageSummary['purchased_bytes'],
+                    'storage_remaining_bytes' => $tenantStorageSummary['remaining_bytes'],
+                    'storage_used_gb' => $tenantStorageSummary['used_gb'],
+                    'storage_limit_gb' => $tenantStorageSummary['purchased_gb'],
+                    'storage_remaining_gb' => $tenantStorageSummary['remaining_gb'],
+                    'pending_seat_requests' => \App\Models\SeatRequest::query()->where('tenant_id', currentTenantId())->where('status', 'pending')->count(),
+                    'all_users' => $tenantUserSummary['all_users'],
+                    'licensed_active_users' => $tenantUserSummary['licensed_active_users'],
+                    'disabled_or_unlicensed_users' => $tenantUserSummary['disabled_or_unlicensed_users'],
+                    'studio_admin_users' => $tenantUserSummary['studio_admin_users'],
+                    'employee_users' => $tenantUserSummary['employee_users'],
+                    'users_missing_manager_assignment' => $tenantSyncDiagnostics['users_missing_manager_assignment'],
+                    'users_with_inactive_or_invalid_manager' => $tenantSyncDiagnostics['users_with_inactive_or_invalid_manager'],
+                    'allocation_overflow_cases' => $tenantSyncDiagnostics['allocation_overflow_cases'],
+                    'seat_summary_mismatch' => $tenantSyncDiagnostics['seat_summary_mismatch'],
+                ];
 
-                return view('admin.dashboard.index', compact('categories', 'open_ticket', 'close_ticket', 'agents', 'chartData', 'monthData', 'statusData', 'priorityData', 'totalTicketAgentWise'));
-            } else {
+            return view('admin.dashboard.index', compact('categories', 'open_ticket', 'close_ticket', 'resolved_ticket', 'agents', 'chartData', 'monthData', 'statusData', 'priorityData', 'totalTicketAgentWise', 'subscriptionSummary'));
+        } else {
+            syncTenantStorageUsage(currentTenantId());
+            $tenantSeatSummary = tenantSeatSummary();
+            $tenantStorageSummary = tenantStorageSummary();
 
                 $openStatuses = ['New Ticket', 'On Hold', 'In Progress', 'Waiting for Employee', 'Escalated'];
                 $totalAssignTickets = Ticket::where('studio_id', currentStudioId())->count();
                 $openTicket = Ticket::whereIn('status', $openStatuses)->where('studio_id', currentStudioId())->count();
                 $closeTickets = Ticket::where('status', '=', 'Closed')->where('studio_id', currentStudioId())->count();
+                $resolvedTickets = Ticket::where('status', '=', 'Resolved')->where('studio_id', currentStudioId())->count();
 
                 // Category Wise Total Ticket Number Chart
                 $categoriesChart = Category::withCount('getTickets')
@@ -187,10 +223,28 @@ class DashboardController extends Controller
                         ->where('studio_id', currentStudioId())
                         ->get(['created_at'])
                 );
-                return view('admin.users.dashboard', compact('openTicket', 'closeTickets', 'totalAssignTickets', 'chartData', 'statusData', 'priorityChart', 'priorityData', 'monthData'));
-            }
-        } else {
-            return redirect()->back()->with('error', 'Permission Denied.');
+                $seatSummary = [
+                    'employee_limit' => managerEmployeeLimit(),
+                    'employee_used' => managerUsedEmployeeSeats(),
+                    'employee_available' => managerAvailableEmployeeSlots(),
+                    'assigned_users' => User::query()
+                        ->where('tenant_id', currentTenantId())
+                        ->where('studio_id', currentStudioId())
+                        ->where('parent', Auth::id())
+                        ->whereIn('type', [User::ROLE_EMPLOYEE, 'customer'])
+                        ->count(),
+                    'pending_requests' => \App\Models\SeatRequest::query()->where('tenant_id', currentTenantId())->where('studio_admin_user_id', Auth::id())->where('status', 'pending')->count(),
+                    'tenant_seat_limit' => $tenantSeatSummary['purchased'],
+                    'tenant_seat_used' => $tenantSeatSummary['used'],
+                    'tenant_seat_available' => $tenantSeatSummary['available'],
+                    'storage_used_bytes' => $tenantStorageSummary['used_bytes'],
+                    'storage_limit_bytes' => $tenantStorageSummary['purchased_bytes'],
+                    'storage_remaining_bytes' => $tenantStorageSummary['remaining_bytes'],
+                    'storage_used_gb' => $tenantStorageSummary['used_gb'],
+                    'storage_limit_gb' => $tenantStorageSummary['purchased_gb'],
+                    'storage_remaining_gb' => $tenantStorageSummary['remaining_gb'],
+                ];
+            return view('admin.users.dashboard', compact('openTicket', 'closeTickets', 'resolvedTickets', 'totalAssignTickets', 'chartData', 'statusData', 'priorityChart', 'priorityData', 'monthData', 'seatSummary'));
         }
     }
 

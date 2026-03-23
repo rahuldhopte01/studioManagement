@@ -13,7 +13,11 @@ class FaqController extends Controller
     public function index()
     {
         if (Auth::user()->isAbleTo('faq manage')) {
-            $faqs = Faq::get();
+            $faqs = Faq::query()
+                ->when(currentTenantId(), function ($query, $tenantId) {
+                    $query->where('tenant_id', $tenantId);
+                })
+                ->get();
             return view('admin.faq.index', compact('faqs'));
         } else {
             return redirect()->back()->with('error', 'Permission Denied.');
@@ -45,6 +49,7 @@ class FaqController extends Controller
                 return redirect()->back()->with('error', $message->first());
             }
             $faq = new FAQ();
+            $faq->tenant_id = currentTenantId();
             $faq->title = $request->title;
             $faq->description = $request->description;
             $faq->save();
@@ -57,7 +62,11 @@ class FaqController extends Controller
     public function show($id)
     {
         if (Auth::user()->isAbleTo('faq show')) {
-            $faq = FAQ::find($id);
+            $faq = FAQ::query()
+                ->when(currentTenantId(), function ($query, $tenantId) {
+                    $query->where('tenant_id', $tenantId);
+                })
+                ->find($id);
             if ($faq) {
                 return view('admin.faq.show', compact('faq'));
             } else {
@@ -71,7 +80,11 @@ class FaqController extends Controller
     public function edit($id)
     {
         if (Auth::user()->isAbleTo('faq edit')) {
-            $faq = Faq::find($id);
+            $faq = Faq::query()
+                ->when(currentTenantId(), function ($query, $tenantId) {
+                    $query->where('tenant_id', $tenantId);
+                })
+                ->find($id);
             if ($faq) {
                 $settings = getCompanyAllSettings();
                 return view('admin.faq.edit', compact('faq','settings'));
@@ -97,7 +110,12 @@ class FaqController extends Controller
                 return redirect()->back()->with('error', $message->first());
             }
 
-            $faq = Faq::where('id', $id)->first();
+            $faq = Faq::query()
+                ->when(currentTenantId(), function ($query, $tenantId) {
+                    $query->where('tenant_id', $tenantId);
+                })
+                ->where('id', $id)
+                ->first();
             if ($faq) {
                 $faq->title = $request->title;
                 $faq->description = $request->description;
@@ -114,7 +132,11 @@ class FaqController extends Controller
     public function destroy($id)
     {
         if (Auth::user()->isAbleTo('faq delete')) {
-            $faq = Faq::find($id);
+            $faq = Faq::query()
+                ->when(currentTenantId(), function ($query, $tenantId) {
+                    $query->where('tenant_id', $tenantId);
+                })
+                ->find($id);
             if ($faq) {
                 $faq->delete();
                 return redirect()->route('admin.faq')->with('success', __('Faq deleted Successfully.'));

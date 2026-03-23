@@ -22,6 +22,7 @@ class Ticket extends Model
         'description',
         'created_by',
         'studio_id',
+        'tenant_id',
         'escalated_by_user_id',
         'escalated_at',
         'escalation_note',
@@ -51,6 +52,24 @@ class Ticket extends Model
     {
         return $this->hasOne(User::class, 'id', 'is_assign');
     }
+
+    public function assignedManagers()
+    {
+        return $this->belongsToMany(User::class, 'ticket_manager_assignments', 'ticket_id', 'user_id')
+            ->withPivot('is_primary')
+            ->withTimestamps();
+    }
+
+    public function assignedEmployees()
+    {
+        return $this->belongsToMany(User::class, 'ticket_employee_assignments', 'ticket_id', 'user_id')
+            ->withTimestamps();
+    }
+
+    public function primaryAssignedManager()
+    {
+        return $this->assignedManagers()->wherePivot('is_primary', true);
+    }
     public function getCategory()
     {
         return $this->hasOne('App\Models\Category', 'id', 'category_id');
@@ -70,6 +89,11 @@ class Ticket extends Model
     public function studio()
     {
         return $this->belongsTo(Studio::class);
+    }
+
+    public function tenant()
+    {
+        return $this->belongsTo(Tenant::class);
     }
 
     public function escalatedBy()

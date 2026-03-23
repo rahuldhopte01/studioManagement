@@ -8,12 +8,18 @@
                     <div class="page-inner">
                         <h1>403</h1>
                         <div class="page-description">
-                            {{ __('Page Not Found') }}
+                            {{ __('Access denied') }}
                         </div>
                         <div class="page-search">
-                            <p class="text-muted mt-3">{{ __("It's looking like you may have taken a wrong turn. Don't worry... it happens to the best of us. Here's a little tip that might help you get back on track.")}}</p>
+                            <p class="text-muted mt-3">
+                                {{ __("You do not have access to this portal destination, or your session no longer matches your current role and permissions.") }}
+                            </p>
                             <div class="mt-3">
-                                <a class="btn-return-home badge-blue" href="{{route('admin.dashboard')}}"><i class="fas fa-reply"></i> {{ __('Return Home')}}</a>
+                                @php($homeUrl = auth()->check() ? dashboardHomeRoute() : route('login'))
+                                <a class="btn-return-home badge-blue" href="{{ $homeUrl }}"><i class="fas fa-reply"></i> {{ __('Return To A Safe Portal')}}</a>
+                                @guest
+                                    <a class="btn btn-outline-primary ms-2" href="{{ route('login') }}">{{ __('Login') }}</a>
+                                @endguest
                             </div>
                         </div>
                     </div>

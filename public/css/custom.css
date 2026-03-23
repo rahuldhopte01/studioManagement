@@ -258,6 +258,185 @@ span.error-message {
     vertical-align: middle;
 }
 
+.portal-notification-bell {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+    color: #223b62;
+    font-size: 20px;
+}
+
+.portal-notification-badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: #ff4d6d;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 12px rgba(255, 77, 109, 0.35);
+}
+
+.portal-notification-dropdown {
+    width: min(420px, 92vw);
+    padding: 0;
+    border-radius: 18px;
+    overflow: hidden;
+}
+
+.portal-notification-header,
+.portal-notification-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 18px;
+    background: #fff;
+}
+
+.portal-notification-header {
+    border-bottom: 1px solid #eef2ff;
+}
+
+.portal-notification-footer {
+    border-top: 1px solid #eef2ff;
+}
+
+.portal-notification-list {
+    max-height: 420px;
+    overflow-y: auto;
+    background: #f8fbff;
+}
+
+.portal-notification-item,
+.portal-notification-page-item {
+    display: flex;
+    gap: 14px;
+    padding: 16px 18px;
+    border-bottom: 1px solid #eef2ff;
+    background: #fff;
+}
+
+.portal-notification-item.is-unread,
+.portal-notification-page-item.is-unread {
+    background: linear-gradient(90deg, rgba(37, 99, 235, 0.06), rgba(255, 255, 255, 1));
+}
+
+.portal-notification-icon,
+.portal-notification-page-icon {
+    flex: 0 0 auto;
+    width: 42px;
+    height: 42px;
+    border-radius: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+}
+
+.portal-notification-icon.info,
+.portal-notification-page-icon.info {
+    background: rgba(37, 99, 235, 0.12);
+    color: #2563eb;
+}
+
+.portal-notification-icon.success,
+.portal-notification-page-icon.success {
+    background: rgba(16, 185, 129, 0.12);
+    color: #10b981;
+}
+
+.portal-notification-icon.warning,
+.portal-notification-page-icon.warning {
+    background: rgba(245, 158, 11, 0.14);
+    color: #d97706;
+}
+
+.portal-notification-icon.danger,
+.portal-notification-page-icon.danger {
+    background: rgba(239, 68, 68, 0.12);
+    color: #dc2626;
+}
+
+.portal-notification-body,
+.portal-notification-page-body {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.portal-notification-row,
+.portal-notification-page-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.portal-notification-title {
+    font-weight: 700;
+    color: #12284a;
+}
+
+.portal-notification-time {
+    color: #7b8797;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.portal-notification-message {
+    margin-top: 4px;
+    color: #516074;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.portal-notification-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 10px;
+}
+
+.portal-notification-action,
+.portal-notification-read {
+    border: 0;
+    background: none;
+    padding: 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: #1d4ed8;
+}
+
+.portal-notification-read {
+    color: #64748b;
+}
+
+.portal-notification-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 28px 16px;
+    color: #7b8797;
+}
+
+.portal-notification-page-item:last-child {
+    border-bottom: 0;
+}
+
 .timesheet-table tr th small {
     font-size: 10px;
 }
@@ -1733,6 +1912,314 @@ body .dashboard-user-page svg path.bg-primary {
 }
 
 /* dashboard-page-css-end */
+
+.saas-dashboard .card {
+    border: 1px solid #e9eef6;
+    border-radius: 24px;
+    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.06);
+}
+
+.saas-hero {
+    overflow: hidden;
+    background:
+        radial-gradient(circle at top right, rgba(52, 119, 246, 0.18), transparent 38%),
+        radial-gradient(circle at bottom left, rgba(12, 175, 96, 0.16), transparent 32%),
+        linear-gradient(135deg, #072c52 0%, #0c3d67 48%, #0d567f 100%);
+    color: #fff;
+}
+
+.saas-hero-secondary {
+    background:
+        radial-gradient(circle at top right, rgba(255, 162, 29, 0.18), transparent 36%),
+        radial-gradient(circle at bottom left, rgba(92, 96, 245, 0.18), transparent 30%),
+        linear-gradient(135deg, #08273d 0%, #0f4f72 48%, #146f73 100%);
+}
+
+.saas-platform-hero {
+    background:
+        radial-gradient(circle at top right, rgba(255, 255, 255, 0.12), transparent 32%),
+        radial-gradient(circle at bottom left, rgba(0, 255, 193, 0.12), transparent 35%),
+        linear-gradient(135deg, #17124d 0%, #1f3e8a 48%, #0b6ca8 100%);
+}
+
+.saas-kicker {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.saas-hero-title {
+    margin: 16px 0 12px;
+    font-size: clamp(28px, 3vw, 40px);
+    line-height: 1.1;
+    color: #fff;
+}
+
+.saas-hero-copy {
+    max-width: 720px;
+    margin-bottom: 24px;
+    color: rgba(255, 255, 255, 0.8);
+    font-size: 15px;
+    line-height: 1.7;
+}
+
+.saas-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.saas-quick-actions .btn-outline-light {
+    color: #fff;
+    border-color: rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.saas-quick-actions .btn-outline-light:hover {
+    color: #0d2f56;
+    background: #fff;
+    border-color: #fff;
+}
+
+.saas-metric-card,
+.saas-mini-card,
+.saas-stat-card,
+.saas-insight-card {
+    border-radius: 22px;
+}
+
+.saas-metric-card,
+.saas-mini-card {
+    height: 100%;
+    padding: 22px;
+    background: rgba(255, 255, 255, 0.92);
+    color: #10223d;
+}
+
+.saas-metric-card-dark {
+    background: rgba(8, 23, 43, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #fff;
+}
+
+.saas-metric-label,
+.saas-mini-card small {
+    display: block;
+    margin-bottom: 10px;
+    color: inherit;
+    opacity: 0.72;
+    font-weight: 600;
+}
+
+.saas-metric-value,
+.saas-mini-card h3 {
+    margin-bottom: 12px;
+    font-size: clamp(24px, 2vw, 34px);
+    line-height: 1.1;
+    color: inherit;
+}
+
+.saas-progress-meta,
+.saas-inline-stats,
+.saas-breakdown-row,
+.saas-diagnostic-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.saas-progress-meta {
+    margin-bottom: 10px;
+    font-size: 13px;
+}
+
+.saas-progress {
+    width: 100%;
+    height: 10px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.08);
+}
+
+.saas-progress-bar {
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #0caf60, #27d17e);
+}
+
+.saas-progress-bar-info {
+    background: linear-gradient(90deg, #0d6efd, #1bc6ed);
+}
+
+.saas-progress-bar-warning {
+    background: linear-gradient(90deg, #ff8c1a, #ffcd4b);
+}
+
+.saas-inline-stats {
+    margin-top: 12px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    opacity: 0.84;
+}
+
+.saas-stat-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    height: 100%;
+    padding: 22px 24px;
+    border: 1px solid #e9eef6;
+    background: #fff;
+}
+
+.saas-stat-copy small {
+    display: block;
+    margin-bottom: 8px;
+    color: #667085;
+    font-weight: 600;
+}
+
+.saas-stat-copy h3 {
+    margin: 0 0 8px;
+    font-size: 34px;
+    line-height: 1;
+}
+
+.saas-stat-copy p {
+    margin: 0;
+    color: #667085;
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.saas-stat-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 18px;
+    font-size: 24px;
+}
+
+.saas-insight-card .card-header,
+.saas-insight-card .card-body {
+    padding: 22px 24px;
+}
+
+.saas-insight-card .card-body {
+    padding-top: 18px;
+}
+
+.saas-breakdown-row {
+    padding: 12px 0;
+    border-bottom: 1px solid #edf2f7;
+    color: #475467;
+}
+
+.saas-breakdown-row:last-child,
+.saas-diagnostic-list li:last-child {
+    border-bottom: 0;
+}
+
+.saas-breakdown-row strong,
+.saas-diagnostic-list strong {
+    color: #101828;
+}
+
+.saas-action-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.saas-action-chip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: #f8fbff;
+    color: #123a65;
+    border: 1px solid #e3ecf7;
+    transition: all 0.2s ease;
+}
+
+.saas-action-chip:hover {
+    background: #123a65;
+    color: #fff;
+    border-color: #123a65;
+}
+
+.saas-action-chip i {
+    font-size: 18px;
+}
+
+.saas-diagnostic-list {
+    margin: 16px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.saas-diagnostic-list li {
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    font-size: 13px;
+}
+
+.saas-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.saas-pill-success {
+    color: #087443;
+    background: #d9fbe8;
+}
+
+.saas-pill-warning {
+    color: #9a5b00;
+    background: #fff1d6;
+}
+
+.saas-pill-danger {
+    color: #a4262c;
+    background: #fde7e9;
+}
+
+.saas-mini-card h3 {
+    margin-bottom: 0;
+}
+
+.saas-dashboard .table td,
+.saas-dashboard .table th {
+    vertical-align: middle;
+}
+
+@media (max-width: 991.98px) {
+    .saas-action-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .saas-stat-card {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
 .manage-notification-left-col p {
     font-size: 16px;
     font-weight: 500;

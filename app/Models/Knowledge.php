@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 class Knowledge extends Model
 {
     protected $fillable = [
-        'title', 'description', 'category'
+        'tenant_id', 'title', 'description', 'category'
     ];
 
     public function getCategoryInfo()
@@ -38,7 +38,6 @@ class Knowledge extends Model
     }
 
 }
-
 
 
 

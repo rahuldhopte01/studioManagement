@@ -34,9 +34,9 @@ class CheckModuleEnable
                         return $response;
                     }
                 }
-                return redirect()->route('admin.dashboard')->with('error', 'Permission Denied.');
+                abort(403, 'Permission Denied.');
             } else {
-                return redirect()->route('admin.dashboard')->with('error', 'Permission Denied.');
+                abort(403, 'Permission Denied.');
             }
         }
         $response = $next($request);

@@ -1,16 +1,17 @@
 @extends('layouts.auth')
 
 @section('page-title')
-    {{ __('Set a New Password') }}
+    {{ __('Confirm Password') }}
 @endsection
-@php
-    $logos=\App\Models\Utility::get_file('uploads/logo/');
-
-@endphp
 @section('content')
+    @php
+        $logoPath = isset($settings['dark_logo']) && checkFile($settings['dark_logo'])
+            ? getFile($settings['dark_logo'])
+            : getFile('uploads/logo/logo-dark.png');
+    @endphp
     <div class="col-lg-5 col-md-7">
         <a class="navbar-brand d-flex justify-content-center mt-10 mb-4" href="#">
-            <img src="{{ $logos.'logo-dark.png' }}" class="auth-logo" alt="logo" style="width:150px;">
+            <img src="{{ $logoPath }}" class="auth-logo" alt="logo" style="width:150px;">
         </a>
         <div class="card bg-secondary border-0 mb-0">
             <div class="card-body px-lg-5 py-lg-5">

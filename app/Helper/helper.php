@@ -5,11 +5,21 @@ use App\Events\CompanySettingMenuEvent;
 use App\Menu;
 use App\CompanySetting;
 use App\Models\Category;
+use App\Models\Conversion;
+use App\Models\EntitlementLedger;
 use App\Models\Languages;
 use App\Models\NotificationTemplateLangs;
+use App\Models\Plan;
 use App\Models\Permission;
+use App\Models\SeatRequest;
 use App\Models\Settings;
+use App\Models\StorageUsageSnapshot;
 use App\Models\Studio;
+use App\Models\StudioManagerAllocation;
+use App\Models\SubscriptionRequest;
+use App\Models\SubscriptionTransaction;
+use App\Models\Tenant;
+use App\Models\TenantSubscription;
 use App\Models\Ticket;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
@@ -30,12 +40,12 @@ if (!function_exists('getMenu')) {
     function getMenu()
     {
         $user = Auth::user();
-        return Cache::rememberForever('sidebar_menu_' . $user->id, function () use ($user) {
-            $role = $user->roles->first();
-            $menu = new Menu($user);
-            event(new \App\Events\CompanyMenuEvent($menu));
-            return generateMenu($menu->menu, null);
-        });
+        $user?->loadMissing('roles.permissions', 'permissions');
+
+        $menu = new Menu($user);
+        event(new \App\Events\CompanyMenuEvent($menu));
+
+        return generateMenu($menu->menu, null);
     }
 }
 // generate Compoany Sidebar Menu
@@ -301,6 +311,107 @@ if (!function_exists('getCompanyAllSettings')) {
     }
 }
 
+if (!function_exists('platformSettingDefaults')) {
+    function platformSettingDefaults(): array
+    {
+        return [
+            'platform_stripe_key' => (string) env('STRIPE_KEY', ''),
+            'platform_stripe_secret' => (string) env('STRIPE_SECRET', ''),
+            'platform_stripe_webhook_secret' => (string) env('STRIPE_WEBHOOK_SECRET', ''),
+            'platform_stripe_self_serve_enabled' => 'on',
+            'platform_default_trial_days' => '7',
+            'platform_trial_warning_days' => '7',
+            'platform_renewal_warning_days' => '7',
+            'platform_support_contact_text' => __('Please contact your tenant owner or platform support to reactivate access.'),
+        ];
+    }
+}
+
+if (!function_exists('getPlatformSettings')) {
+    function getPlatformSettings(): array
+    {
+        return Cache::rememberForever('platform_settings', function () {
+            $defaults = platformSettingDefaults();
+            $settings = Settings::where('created_by', 0)->pluck('value', 'name')->toArray();
+            $missingSettings = array_diff_key($defaults, $settings);
+
+            if (!empty($missingSettings)) {
+                foreach ($missingSettings as $name => $value) {
+                    Settings::updateOrInsert(
+                        [
+                            'name' => $name,
+                            'created_by' => 0,
+                        ],
+                        [
+                            'value' => $value,
+                            'tenant_id' => null,
+                            'updated_at' => now(),
+                            'created_at' => now(),
+                        ]
+                    );
+                }
+
+                $settings = Settings::where('created_by', 0)->pluck('value', 'name')->toArray();
+            }
+
+            return array_merge($defaults, $settings);
+        });
+    }
+}
+
+if (!function_exists('platformSettingCacheForget')) {
+    function platformSettingCacheForget(): void
+    {
+        Cache::forget('platform_settings');
+    }
+}
+
+if (!function_exists('platformStripeSettings')) {
+    function platformStripeSettings(): array
+    {
+        $settings = getPlatformSettings();
+
+        return [
+            'key' => (string) ($settings['platform_stripe_key'] ?? ''),
+            'secret' => (string) ($settings['platform_stripe_secret'] ?? ''),
+            'webhook_secret' => (string) ($settings['platform_stripe_webhook_secret'] ?? ''),
+            'self_serve_enabled' => ($settings['platform_stripe_self_serve_enabled'] ?? 'off') === 'on',
+        ];
+    }
+}
+
+if (!function_exists('platformStripeConfigured')) {
+    function platformStripeConfigured(): bool
+    {
+        $settings = platformStripeSettings();
+
+        return $settings['self_serve_enabled']
+            && filled($settings['key'])
+            && filled($settings['secret']);
+    }
+}
+
+if (!function_exists('planCheckoutReady')) {
+    function planCheckoutReady($plan): bool
+    {
+        return platformStripeConfigured() && filled(optional($plan)->stripe_price_id);
+    }
+}
+
+if (!function_exists('topUpProductCheckoutReady')) {
+    function topUpProductCheckoutReady($product): bool
+    {
+        return platformStripeConfigured() && filled(optional($product)->stripe_price_id);
+    }
+}
+
+if (!function_exists('platformSupportContactText')) {
+    function platformSupportContactText(): string
+    {
+        return (string) (getPlatformSettings()['platform_support_contact_text'] ?? __('Please contact platform support.'));
+    }
+}
+
 // Forget Company Cache
 if (!function_exists('companySettingCacheForget')) {
     function companySettingCacheForget($userId = null)
@@ -438,6 +549,15 @@ if (!function_exists('uploadFile')) {
                     ];
                     return $res;
                 } else {
+                    $tenantId = currentTenantId();
+                    $incomingBytes = (int) $file->getSize();
+                    if ($tenantId && tenantPurchasedStorageBytes($tenantId) > 0 && tenantRemainingStorageBytes($tenantId) < $incomingBytes) {
+                        return [
+                            'flag' => 0,
+                            'msg' => __('Tenant storage limit exceeded. Please upgrade your plan.'),
+                        ];
+                    }
+
                     $name = $fileNameToStore;
 
                     $saveImage = Storage::disk($settings['storage_setting'])->putFileAs($path, $file, $name);
@@ -453,6 +573,7 @@ if (!function_exists('uploadFile')) {
                         'msg' => 'success',
                         'url' => $path
                     ];
+                    recordTenantStorageUsage($incomingBytes, $tenantId);
                     return $res;
                 }
             } else {
@@ -542,6 +663,14 @@ if (!function_exists('multipleFileUpload')) {
                     ];
                     return $res;
                 } else {
+                    $tenantId = currentTenantId();
+                    $incomingBytes = (int) $file->getSize();
+                    if ($tenantId && tenantPurchasedStorageBytes($tenantId) > 0 && tenantRemainingStorageBytes($tenantId) < $incomingBytes) {
+                        return [
+                            'flag' => 0,
+                            'msg' => __('Tenant storage limit exceeded. Please upgrade your plan.'),
+                        ];
+                    }
 
                     $name = $fileNameToStore;
 
@@ -563,6 +692,7 @@ if (!function_exists('multipleFileUpload')) {
                         'msg' => 'success',
                         'url' => $url
                     ];
+                    recordTenantStorageUsage($incomingBytes, $tenantId);
                     return $res;
                 }
             } else {
@@ -587,14 +717,23 @@ if (!function_exists('deleteFile')) {
     function deleteFile($path)
     {
         if (checkFile($path)) {
+            $fileSize = storedFileSize($path);
             $storage_settings = getCompanyAllSettings();
             if (isset($storage_settings['storage_setting'])) {
                 if ($storage_settings['storage_setting'] == 'local') {
                     if (file_exists(public_path($path))) {
-                        return File::delete(public_path($path));
+                        $deleted = File::delete(public_path($path));
+                        if ($deleted) {
+                            releaseTenantStorageUsage($fileSize, currentTenantId());
+                        }
+                        return $deleted;
                     }
 
-                    return File::delete(base_path($path));
+                    $deleted = File::delete(base_path($path));
+                    if ($deleted) {
+                        releaseTenantStorageUsage($fileSize, currentTenantId());
+                    }
+                    return $deleted;
                 } else {
                     if ($storage_settings['storage_setting'] == 's3') {
                         config(
@@ -620,7 +759,11 @@ if (!function_exists('deleteFile')) {
                             );
                         }
                     }
-                    return Storage::disk($storage_settings['storage_setting'])->delete($path);
+                    $deleted = Storage::disk($storage_settings['storage_setting'])->delete($path);
+                    if ($deleted) {
+                        releaseTenantStorageUsage($fileSize, currentTenantId());
+                    }
+                    return $deleted;
                 }
             }
         }
@@ -674,6 +817,10 @@ if (!function_exists('getFile')) {
 if (!function_exists('getSidebarLogo')) {
     function getSidebarLogo()
     {
+        if (Auth::check() && Auth::user()->isPlatformOwner()) {
+            return 'uploads/logo/platform-owner-logo.svg';
+        }
+
         $companySettings = getCompanyAllSettings();
         if ((isset($companySettings['cust_darklayout']) ? $companySettings['cust_darklayout'] : 'off') == 'on') {
             if (!empty($companySettings['light_logo'])) {
@@ -704,6 +851,10 @@ if (!function_exists('getSidebarLogo')) {
 if (!function_exists('getFavIcon')) {
     function getFavIcon()
     {
+        if (Auth::check() && Auth::user()->isPlatformOwner()) {
+            return 'uploads/logo/platform-owner-icon.svg';
+        }
+
         $companySettings = getCompanyAllSettings();
         if (!empty($companySettings['favicon'])) {
             if (checkFile($companySettings['favicon'])) {
@@ -804,6 +955,192 @@ if (!function_exists('getActiveLanguage')) {
         }
 
         return $language;
+    }
+}
+
+if (!function_exists('dashboardHomeRoute')) {
+    function dashboardHomeRoute()
+    {
+        if (Auth::check()) {
+            $routeName = resolvePortalLandingRouteName(Auth::user());
+
+            if ($routeName) {
+                return route($routeName);
+            }
+        }
+
+        return route('login');
+    }
+}
+
+if (!function_exists('portalRoleName')) {
+    function portalRoleName($user = null): ?string
+    {
+        $user = $user ?: Auth::user();
+
+        if (!$user) {
+            return null;
+        }
+
+        if ($user->isPlatformOwner()) {
+            return User::ROLE_PLATFORM_OWNER;
+        }
+
+        if ($user->isSuperAdmin()) {
+            return User::ROLE_SUPER_ADMIN;
+        }
+
+        if ($user->isStudioAdmin()) {
+            return User::ROLE_STUDIO_ADMIN;
+        }
+
+        if ($user->isEmployee()) {
+            return User::ROLE_EMPLOYEE;
+        }
+
+        return $user->type ?: null;
+    }
+}
+
+if (!function_exists('canonicalAppUrl')) {
+    function canonicalAppUrl(): string
+    {
+        return rtrim(config('app.url', url('/')), '/');
+    }
+}
+
+if (!function_exists('logPortalAccessFailure')) {
+    function logPortalAccessFailure(string $reason, $user = null, array $context = []): void
+    {
+        $user = $user ?: Auth::user();
+
+        Log::warning('Portal access failure', array_merge([
+            'reason' => $reason,
+            'user_id' => $user?->id,
+            'role' => portalRoleName($user),
+            'intended_route' => optional(request()->route())->getName(),
+            'path' => request()->path(),
+        ], $context));
+    }
+}
+
+if (!function_exists('canAccessPlatformPortal')) {
+    function canAccessPlatformPortal($user = null): bool
+    {
+        $user = $user ?: Auth::user();
+        $user?->loadMissing('roles.permissions', 'permissions');
+
+        return (bool) $user && $user->isPlatformOwner();
+    }
+}
+
+if (!function_exists('canAccessTenantDashboard')) {
+    function canAccessTenantDashboard($user = null): bool
+    {
+        $user = $user ?: Auth::user();
+        $user?->loadMissing('roles.permissions', 'permissions');
+
+        return (bool) $user
+            && !$user->isPlatformOwner()
+            && ($user->isSuperAdmin() || $user->isAbleTo('dashboard manage'));
+    }
+}
+
+if (!function_exists('canAccessConversationPortal')) {
+    function canAccessConversationPortal($user = null): bool
+    {
+        $user = $user ?: Auth::user();
+        $user?->loadMissing('roles.permissions', 'permissions');
+
+        return (bool) $user
+            && !$user->isPlatformOwner()
+            && $user->isAbleTo('ticket manage');
+    }
+}
+
+if (!function_exists('canAccessSeatRequestsPortal')) {
+    function canAccessSeatRequestsPortal($user = null): bool
+    {
+        $user = $user ?: Auth::user();
+        $user?->loadMissing('roles.permissions', 'permissions');
+
+        return (bool) $user
+            && !$user->isPlatformOwner()
+            && ($user->isSuperAdmin() || $user->isStudioAdmin());
+    }
+}
+
+if (!function_exists('canAccessPortalRoute')) {
+    function canAccessPortalRoute(string $routeName, $user = null): bool
+    {
+        $user = $user ?: Auth::user();
+
+        if (!$user) {
+            return false;
+        }
+
+        return match (true) {
+            str_starts_with($routeName, 'platform.') => canAccessPlatformPortal($user),
+            $routeName === 'admin.dashboard' => canAccessTenantDashboard($user),
+            $routeName === 'admin.new.chat' => canAccessConversationPortal($user),
+            in_array($routeName, ['admin.billing.index', 'admin.billing.checkout'], true) => (bool) $user && $user->isSuperAdmin(),
+            $routeName === 'admin.seat-requests.index' => $user->isSuperAdmin() && canAccessSeatRequestsPortal($user),
+            $routeName === 'admin.seat-requests.mine' => $user->isStudioAdmin() && canAccessSeatRequestsPortal($user),
+            str_starts_with($routeName, 'notifications.') => true,
+            default => false,
+        };
+    }
+}
+
+if (!function_exists('resolvePortalLandingRouteName')) {
+    function resolvePortalLandingRouteName($user = null): ?string
+    {
+        $user = $user ?: Auth::user();
+
+        if (!$user) {
+            return null;
+        }
+
+        if (tenantOwnerRequiresBillingOnlyAccess($user)) {
+            return 'admin.billing.index';
+        }
+
+        $preferredRoutes = [];
+
+        if ($user->isPlatformOwner()) {
+            $preferredRoutes[] = 'platform.dashboard';
+        } elseif ($user->isEmployee()) {
+            $preferredRoutes[] = 'admin.new.chat';
+            $preferredRoutes[] = 'admin.dashboard';
+        } else {
+            $preferredRoutes[] = 'admin.dashboard';
+            $preferredRoutes[] = 'admin.new.chat';
+        }
+
+        if ($user->isStudioAdmin()) {
+            $preferredRoutes[] = 'admin.seat-requests.mine';
+        }
+
+        if ($user->isSuperAdmin()) {
+            $preferredRoutes[] = 'admin.seat-requests.index';
+        }
+
+        foreach (array_unique($preferredRoutes) as $routeName) {
+            if (canAccessPortalRoute($routeName, $user)) {
+                return $routeName;
+            }
+        }
+
+        return null;
+    }
+}
+
+if (!function_exists('resolvePortalLandingUrl')) {
+    function resolvePortalLandingUrl($user = null): ?string
+    {
+        $routeName = resolvePortalLandingRouteName($user);
+
+        return $routeName ? route($routeName) : null;
     }
 }
 
@@ -930,14 +1267,121 @@ if (!function_exists('creatorId')) {
 
         $user = Auth::user();
 
+        if ($user->isPlatformOwner()) {
+            return User::query()->whereIn('type', [User::ROLE_SUPER_ADMIN, 'admin'])->orderBy('id')->value('id') ?: $user->id;
+        }
+
         return $user->isSuperAdmin() ? $user->id : $user->rootOwnerId();
+    }
+}
+
+if (!function_exists('defaultTenantId')) {
+    function defaultTenantId()
+    {
+        return Tenant::query()->orderBy('id')->value('id');
+    }
+}
+
+if (!function_exists('currentTenantId')) {
+    function currentTenantId($user = null)
+    {
+        $user = $user ?: Auth::user();
+
+        if (!$user) {
+            return defaultTenantId();
+        }
+
+        if ($user->isPlatformOwner()) {
+            return null;
+        }
+
+        return $user->tenant_id ?: defaultTenantId();
+    }
+}
+
+if (!function_exists('currentTenant')) {
+    function currentTenant($user = null)
+    {
+        $tenantId = currentTenantId($user);
+
+        return $tenantId ? Tenant::find($tenantId) : null;
+    }
+}
+
+if (!function_exists('tenantLifecycleStatus')) {
+    function tenantLifecycleStatus($tenantOrUser = null): ?string
+    {
+        if ($tenantOrUser instanceof Tenant) {
+            return $tenantOrUser->lifecycle_status ?: null;
+        }
+
+        $tenant = currentTenant($tenantOrUser);
+
+        return $tenant?->lifecycle_status ?: null;
+    }
+}
+
+if (!function_exists('tenantIsSuspended')) {
+    function tenantIsSuspended($tenantOrUser = null): bool
+    {
+        return tenantLifecycleStatus($tenantOrUser) === 'suspended';
+    }
+}
+
+if (!function_exists('tenantOwnerRequiresBillingOnlyAccess')) {
+    function tenantOwnerRequiresBillingOnlyAccess($user = null): bool
+    {
+        $user = $user ?: Auth::user();
+
+        return (bool) $user
+            && !$user->isPlatformOwner()
+            && $user->isSuperAdmin()
+            && tenantIsSuspended($user);
+    }
+}
+
+if (!function_exists('suspendedTenantOwnerAllowedRoutes')) {
+    function suspendedTenantOwnerAllowedRoutes(): array
+    {
+        return [
+            'admin.billing.index',
+            'admin.billing.checkout',
+            'notifications.index',
+            'notifications.count',
+            'notifications.dropdown',
+            'notifications.mark-all-read',
+            'notifications.mark-read',
+        ];
+    }
+}
+
+if (!function_exists('canAccessSuspendedTenantOwnerRoute')) {
+    function canAccessSuspendedTenantOwnerRoute(?string $routeName): bool
+    {
+        return $routeName !== null && in_array($routeName, suspendedTenantOwnerAllowedRoutes(), true);
+    }
+}
+
+if (!function_exists('tenantOwnerId')) {
+    function tenantOwnerId($user = null)
+    {
+        $tenant = currentTenant($user);
+
+        return $tenant?->owner_user_id;
     }
 }
 
 if (!function_exists('defaultStudioId')) {
     function defaultStudioId()
     {
-        return Studio::query()->orderBy('id')->value('id');
+        $tenantId = currentTenantId();
+
+        return Studio::query()
+            ->when($tenantId, function ($query) use ($tenantId) {
+                $query->where('tenant_id', $tenantId);
+            })
+            ->orderBy('id')
+            ->value('id');
     }
 }
 
@@ -968,8 +1412,17 @@ if (!function_exists('accessibleStudioIds')) {
             return $defaultStudioId ? [$defaultStudioId] : [];
         }
 
+        if ($user->isPlatformOwner()) {
+            return [];
+        }
+
         if ($user->isSuperAdmin()) {
-            return Studio::query()->pluck('id')->toArray();
+            return Studio::query()
+                ->when(currentTenantId($user), function ($query) use ($user) {
+                    $query->where('tenant_id', currentTenantId($user));
+                })
+                ->pluck('id')
+                ->toArray();
         }
 
         return currentStudioId($user) ? [currentStudioId($user)] : [];
@@ -994,10 +1447,655 @@ if (!function_exists('getStudioAdminsQuery')) {
         $studioId = $studioId ?: currentStudioId();
 
         return User::query()
+            ->when(currentTenantId(), function ($query, $tenantId) {
+                $query->where('tenant_id', $tenantId);
+            })
             ->whereIn('type', [User::ROLE_STUDIO_ADMIN, 'agent'])
             ->when($studioId, function ($query) use ($studioId) {
                 $query->where('studio_id', $studioId);
             });
+    }
+}
+
+if (!function_exists('getStudioEmployeesQuery')) {
+    function getStudioEmployeesQuery($studioId = null)
+    {
+        $studioId = $studioId ?: currentStudioId();
+
+        return User::query()
+            ->when(currentTenantId(), function ($query, $tenantId) {
+                $query->where('tenant_id', $tenantId);
+            })
+            ->whereIn('type', [User::ROLE_EMPLOYEE, 'customer'])
+            ->when($studioId, function ($query) use ($studioId) {
+                $query->where('studio_id', $studioId);
+            });
+    }
+}
+
+if (!function_exists('activeTenantSubscription')) {
+    function activeTenantSubscription($tenantId = null)
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+
+        if (!$tenantId) {
+            return null;
+        }
+
+        return TenantSubscription::query()
+            ->where('tenant_id', $tenantId)
+            ->whereIn('status', ['active', 'trialing'])
+            ->latest('starts_at')
+            ->latest('id')
+            ->first();
+    }
+}
+
+if (!function_exists('tenantPurchasedSeats')) {
+    function tenantPurchasedSeats($tenantId = null): int
+    {
+        return (int) optional(activeTenantSubscription($tenantId))->seat_limit_snapshot;
+    }
+}
+
+if (!function_exists('tenantPurchasedStorageBytes')) {
+    function tenantPurchasedStorageBytes($tenantId = null): int
+    {
+        return (int) optional(activeTenantSubscription($tenantId))->storage_limit_bytes_snapshot;
+    }
+}
+
+if (!function_exists('tenantUsedSeats')) {
+    function tenantUsedSeats($tenantId = null, $excludeUserId = null): int
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+        if (!$tenantId) {
+            return 0;
+        }
+
+        return User::query()
+            ->where('tenant_id', $tenantId)
+            ->where('is_enable_login', 1)
+            ->whereIn('type', [User::ROLE_STUDIO_ADMIN, 'agent', User::ROLE_EMPLOYEE, 'customer'])
+            ->when($excludeUserId, function ($query) use ($excludeUserId) {
+                $query->where('id', '!=', $excludeUserId);
+            })
+            ->count();
+    }
+}
+
+if (!function_exists('tenantActiveEmployeeSeats')) {
+    function tenantActiveEmployeeSeats($tenantId = null, $excludeUserId = null): int
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+        if (!$tenantId) {
+            return 0;
+        }
+
+        return User::query()
+            ->where('tenant_id', $tenantId)
+            ->where('is_enable_login', 1)
+            ->whereIn('type', [User::ROLE_EMPLOYEE, 'customer'])
+            ->when($excludeUserId, function ($query) use ($excludeUserId) {
+                $query->where('id', '!=', $excludeUserId);
+            })
+            ->count();
+    }
+}
+
+if (!function_exists('tenantActiveStudioAdminSeats')) {
+    function tenantActiveStudioAdminSeats($tenantId = null, $excludeUserId = null): int
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+        if (!$tenantId) {
+            return 0;
+        }
+
+        return User::query()
+            ->where('tenant_id', $tenantId)
+            ->where('is_enable_login', 1)
+            ->whereIn('type', [User::ROLE_STUDIO_ADMIN, 'agent'])
+            ->when($excludeUserId, function ($query) use ($excludeUserId) {
+                $query->where('id', '!=', $excludeUserId);
+            })
+            ->count();
+    }
+}
+
+if (!function_exists('tenantAllocatedEmployeeSeats')) {
+    function tenantAllocatedEmployeeSeats($tenantId = null, $excludeStudioAdminId = null): int
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+        if (!$tenantId) {
+            return 0;
+        }
+
+        return (int) StudioManagerAllocation::query()
+            ->where('tenant_id', $tenantId)
+            ->whereHas('studioAdmin', function ($query) use ($tenantId) {
+                $query->where('tenant_id', $tenantId)
+                    ->where('is_enable_login', 1)
+                    ->whereIn('type', [User::ROLE_STUDIO_ADMIN, 'agent']);
+            })
+            ->when($excludeStudioAdminId, function ($query) use ($excludeStudioAdminId) {
+                $query->where('studio_admin_user_id', '!=', $excludeStudioAdminId);
+            })
+            ->sum('employee_limit');
+    }
+}
+
+if (!function_exists('tenantAvailableSeats')) {
+    function tenantAvailableSeats($tenantId = null): int
+    {
+        return max(tenantPurchasedSeats($tenantId) - tenantUsedSeats($tenantId), 0);
+    }
+}
+
+if (!function_exists('tenantAllocatableEmployeeSeats')) {
+    function tenantAllocatableEmployeeSeats($tenantId = null, $excludeStudioAdminId = null): int
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+
+        return max(
+            tenantPurchasedSeats($tenantId)
+            - tenantActiveStudioAdminSeats($tenantId, $excludeStudioAdminId)
+            - tenantAllocatedEmployeeSeats($tenantId, $excludeStudioAdminId),
+            0
+        );
+    }
+}
+
+if (!function_exists('seatConsumingRoleNames')) {
+    function seatConsumingRoleNames(): array
+    {
+        return [User::ROLE_STUDIO_ADMIN, 'agent', User::ROLE_EMPLOYEE, 'customer'];
+    }
+}
+
+if (!function_exists('roleConsumesTenantSeat')) {
+    function roleConsumesTenantSeat($roleName): bool
+    {
+        return in_array($roleName, seatConsumingRoleNames(), true);
+    }
+}
+
+if (!function_exists('userConsumesTenantSeat')) {
+    function userConsumesTenantSeat(?User $user): bool
+    {
+        return $user
+            && (int) $user->is_enable_login === 1
+            && roleConsumesTenantSeat($user->type);
+    }
+}
+
+if (!function_exists('managerAllocation')) {
+    function managerAllocation($studioAdminUserId = null): ?StudioManagerAllocation
+    {
+        $studioAdminUserId = $studioAdminUserId ?: Auth::id();
+
+        if (!$studioAdminUserId) {
+            return null;
+        }
+
+        return StudioManagerAllocation::query()
+            ->where('studio_admin_user_id', $studioAdminUserId)
+            ->first();
+    }
+}
+
+if (!function_exists('managerEmployeeLimit')) {
+    function managerEmployeeLimit($studioAdminUserId = null): int
+    {
+        return (int) optional(managerAllocation($studioAdminUserId))->employee_limit;
+    }
+}
+
+if (!function_exists('managerUsedEmployeeSeats')) {
+    function managerUsedEmployeeSeats($studioAdminUserId = null, $excludeUserId = null): int
+    {
+        $studioAdminUserId = $studioAdminUserId ?: Auth::id();
+        $studioAdmin = $studioAdminUserId ? User::find($studioAdminUserId) : null;
+
+        if (!$studioAdmin) {
+            return 0;
+        }
+
+        return User::query()
+            ->where('parent', $studioAdminUserId)
+            ->where('tenant_id', $studioAdmin->tenant_id)
+            ->where('is_enable_login', 1)
+            ->whereIn('type', [User::ROLE_EMPLOYEE, 'customer'])
+            ->when($excludeUserId, function ($query) use ($excludeUserId) {
+                $query->where('id', '!=', $excludeUserId);
+            })
+            ->count();
+    }
+}
+
+if (!function_exists('tenantSeatSummary')) {
+    function tenantSeatSummary($tenantId = null): array
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+
+        $purchased = tenantPurchasedSeats($tenantId);
+        $managerSeats = tenantActiveStudioAdminSeats($tenantId);
+        $employeeSeats = tenantActiveEmployeeSeats($tenantId);
+        $used = $managerSeats + $employeeSeats;
+        $allocatedEmployeeSeats = tenantAllocatedEmployeeSeats($tenantId);
+
+        return [
+            'purchased' => $purchased,
+            'used' => $used,
+            'available' => max($purchased - $used, 0),
+            'manager_seats_used' => $managerSeats,
+            'employee_seats_used' => $employeeSeats,
+            'allocated_employee_seats' => $allocatedEmployeeSeats,
+            'allocatable_employee_seats' => max($purchased - $managerSeats - $allocatedEmployeeSeats, 0),
+            'mismatch' => $used !== tenantUsedSeats($tenantId),
+        ];
+    }
+}
+
+if (!function_exists('tenantUserSummary')) {
+    function tenantUserSummary($tenantId = null): array
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+
+        if (!$tenantId) {
+            return [
+                'all_users' => 0,
+                'licensed_active_users' => 0,
+                'disabled_or_unlicensed_users' => 0,
+                'studio_admin_users' => 0,
+                'employee_users' => 0,
+            ];
+        }
+
+        $users = User::query()
+            ->where('tenant_id', $tenantId)
+            ->get(['id', 'type', 'is_enable_login']);
+
+        $licensedActive = $users->filter(function (User $user) {
+            return userConsumesTenantSeat($user);
+        })->count();
+
+        $studioAdmins = $users->filter(function (User $user) {
+            return $user->isStudioAdmin();
+        })->count();
+
+        $employees = $users->filter(function (User $user) {
+            return $user->isEmployee();
+        })->count();
+
+        return [
+            'all_users' => $users->count(),
+            'licensed_active_users' => $licensedActive,
+            'disabled_or_unlicensed_users' => max($users->count() - $licensedActive, 0),
+            'studio_admin_users' => $studioAdmins,
+            'employee_users' => $employees,
+        ];
+    }
+}
+
+if (!function_exists('tenantUserSyncDiagnostics')) {
+    function tenantUserSyncDiagnostics($tenantId = null): array
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+        $service = app(\App\Services\TenantUserOwnershipService::class);
+
+        if (!$tenantId) {
+            return [
+                'users_missing_manager_assignment' => 0,
+                'users_with_inactive_or_invalid_manager' => 0,
+                'allocation_overflow_cases' => 0,
+                'seat_summary_mismatch' => false,
+            ];
+        }
+
+        $employees = User::query()
+            ->with('parentUser')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('type', [User::ROLE_EMPLOYEE, 'customer'])
+            ->get();
+
+        $missingManagerAssignment = 0;
+        $inactiveOrInvalidManager = 0;
+
+        foreach ($employees as $employee) {
+            if (!$employee->parentUser) {
+                $missingManagerAssignment++;
+                continue;
+            }
+
+            if (!$service->hasValidManagerOwner($employee, $employee->parentUser)) {
+                $inactiveOrInvalidManager++;
+            }
+        }
+
+        $allocationOverflowCases = StudioManagerAllocation::query()
+            ->where('tenant_id', $tenantId)
+            ->get()
+            ->filter(function ($allocation) {
+                return managerUsedEmployeeSeats($allocation->studio_admin_user_id) > (int) $allocation->employee_limit;
+            })
+            ->count();
+
+        $seatSummary = tenantSeatSummary($tenantId);
+
+        return [
+            'users_missing_manager_assignment' => $missingManagerAssignment,
+            'users_with_inactive_or_invalid_manager' => $inactiveOrInvalidManager,
+            'allocation_overflow_cases' => $allocationOverflowCases,
+            'seat_summary_mismatch' => (bool) $seatSummary['mismatch'],
+        ];
+    }
+}
+
+if (!function_exists('managerAvailableEmployeeSlots')) {
+    function managerAvailableEmployeeSlots($studioAdminUserId = null): int
+    {
+        return max(managerEmployeeLimit($studioAdminUserId) - managerUsedEmployeeSeats($studioAdminUserId), 0);
+    }
+}
+
+if (!function_exists('tenantCanConsumeSeat')) {
+    function tenantCanConsumeSeat($tenantId = null, $additionalSeats = 1, $excludeUserId = null): bool
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+        if (!$tenantId) {
+            return true;
+        }
+
+        return tenantUsedSeats($tenantId, $excludeUserId) + $additionalSeats <= tenantPurchasedSeats($tenantId);
+    }
+}
+
+if (!function_exists('tenantCanAllocateEmployeeSeats')) {
+    function tenantCanAllocateEmployeeSeats($tenantId = null, $requestedSeats = 0, $excludeStudioAdminId = null): bool
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+        if (!$tenantId) {
+            return true;
+        }
+
+        return tenantAllocatableEmployeeSeats($tenantId, $excludeStudioAdminId) >= $requestedSeats;
+    }
+}
+
+if (!function_exists('managerCanCreateEmployee')) {
+    function managerCanCreateEmployee($studioAdminUserId = null, $additionalSeats = 1, $excludeUserId = null): bool
+    {
+        $studioAdminUserId = $studioAdminUserId ?: Auth::id();
+        $user = $studioAdminUserId ? User::find($studioAdminUserId) : null;
+
+        if (!$user || !$user->isStudioAdmin()) {
+            return false;
+        }
+
+        return managerUsedEmployeeSeats($studioAdminUserId, $excludeUserId) + $additionalSeats <= managerEmployeeLimit($studioAdminUserId)
+            && tenantCanConsumeSeat($user->tenant_id, $additionalSeats, $excludeUserId);
+    }
+}
+
+if (!function_exists('ensureTenantStorageSnapshot')) {
+    function ensureTenantStorageSnapshot($tenantId = null): ?StorageUsageSnapshot
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+
+        if (!$tenantId) {
+            return null;
+        }
+
+        return StorageUsageSnapshot::query()->firstOrCreate(
+            ['tenant_id' => $tenantId],
+            ['used_bytes' => 0, 'synced_at' => now()]
+        );
+    }
+}
+
+if (!function_exists('tenantUsedStorageBytes')) {
+    function tenantUsedStorageBytes($tenantId = null): int
+    {
+        return (int) optional(ensureTenantStorageSnapshot($tenantId))->used_bytes;
+    }
+}
+
+if (!function_exists('defaultTenantAssetPaths')) {
+    function defaultTenantAssetPaths(): array
+    {
+        return [
+            'uploads/users-avatar/avatar.png',
+            'uploads/logo/logo-light.png',
+            'uploads/logo/logo-dark.png',
+            'uploads/logo/favicon.png',
+            'uploads/logo/platform-owner-logo.svg',
+            'uploads/logo/platform-owner-icon.svg',
+            'uploads/metaevent/meta.png',
+        ];
+    }
+}
+
+if (!function_exists('normalizeStoredFilePaths')) {
+    function normalizeStoredFilePaths($value): array
+    {
+        if (blank($value)) {
+            return [];
+        }
+
+        if (is_string($value)) {
+            $decoded = json_decode($value, true);
+            if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+                return normalizeStoredFilePaths($decoded);
+            }
+
+            return [$value];
+        }
+
+        if (!is_array($value)) {
+            return [];
+        }
+
+        $paths = [];
+
+        array_walk_recursive($value, function ($item) use (&$paths) {
+            if (is_string($item) && Str::startsWith($item, 'uploads/')) {
+                $paths[] = $item;
+            }
+        });
+
+        return $paths;
+    }
+}
+
+if (!function_exists('tenantTrackedFilePaths')) {
+    function tenantTrackedFilePaths($tenantId = null): array
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+        if (!$tenantId) {
+            return [];
+        }
+
+        $tenant = Tenant::find($tenantId);
+        $ownerId = $tenant?->owner_user_id;
+        $paths = [];
+
+        $paths = array_merge(
+            $paths,
+            User::query()
+                ->where('tenant_id', $tenantId)
+                ->pluck('avatar')
+                ->filter()
+                ->all()
+        );
+
+        $paths = array_merge(
+            $paths,
+            Settings::query()
+                ->whereIn('name', ['dark_logo', 'light_logo', 'favicon', 'meta_image'])
+                ->where(function ($query) use ($tenantId, $ownerId) {
+                    $query->where('tenant_id', $tenantId);
+
+                    if ($ownerId) {
+                        $query->orWhere(function ($fallbackQuery) use ($ownerId) {
+                            $fallbackQuery->whereNull('tenant_id')
+                                ->where('created_by', $ownerId);
+                        });
+                    }
+                })
+                ->pluck('value')
+                ->filter()
+                ->all()
+        );
+
+        foreach (Ticket::query()->where('tenant_id', $tenantId)->pluck('attachments') as $attachments) {
+            $paths = array_merge($paths, normalizeStoredFilePaths($attachments));
+        }
+
+        foreach (Conversion::query()->where('tenant_id', $tenantId)->pluck('attachments') as $attachments) {
+            $paths = array_merge($paths, normalizeStoredFilePaths($attachments));
+        }
+
+        return collect($paths)
+            ->filter(function ($path) {
+                return is_string($path)
+                    && Str::startsWith($path, 'uploads/')
+                    && !in_array($path, defaultTenantAssetPaths(), true);
+            })
+            ->unique()
+            ->values()
+            ->all();
+    }
+}
+
+if (!function_exists('syncTenantStorageUsage')) {
+    function syncTenantStorageUsage($tenantId = null): int
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+        if (!$tenantId) {
+            return 0;
+        }
+
+        $totalBytes = collect(tenantTrackedFilePaths($tenantId))
+            ->sum(function ($path) {
+                return storedFileSize($path);
+            });
+
+        $snapshot = ensureTenantStorageSnapshot($tenantId);
+        if (!$snapshot) {
+            return 0;
+        }
+
+        $snapshot->used_bytes = max((int) $totalBytes, 0);
+        $snapshot->synced_at = now();
+        $snapshot->save();
+
+        return (int) $snapshot->used_bytes;
+    }
+}
+
+if (!function_exists('tenantRemainingStorageBytes')) {
+    function tenantRemainingStorageBytes($tenantId = null): int
+    {
+        return max(tenantPurchasedStorageBytes($tenantId) - tenantUsedStorageBytes($tenantId), 0);
+    }
+}
+
+if (!function_exists('tenantStorageSummary')) {
+    function tenantStorageSummary($tenantId = null): array
+    {
+        $tenantId = $tenantId ?: currentTenantId();
+        $used = tenantUsedStorageBytes($tenantId);
+        $purchased = tenantPurchasedStorageBytes($tenantId);
+
+        return [
+            'used_bytes' => $used,
+            'purchased_bytes' => $purchased,
+            'remaining_bytes' => max($purchased - $used, 0),
+            'used_gb' => round($used / 1073741824, 2),
+            'purchased_gb' => round($purchased / 1073741824, 2),
+            'remaining_gb' => round(max($purchased - $used, 0) / 1073741824, 2),
+        ];
+    }
+}
+
+if (!function_exists('formatStorageSize')) {
+    function formatStorageSize(int $bytes, int $precision = 2): string
+    {
+        $bytes = max($bytes, 0);
+        $units = ['B', 'KB', 'MB', 'GB', 'TB'];
+
+        if ($bytes === 0) {
+            return '0 B';
+        }
+
+        $power = min((int) floor(log($bytes, 1024)), count($units) - 1);
+        $value = $bytes / (1024 ** $power);
+
+        return number_format($value, $precision) . ' ' . $units[$power];
+    }
+}
+
+if (!function_exists('recordTenantStorageUsage')) {
+    function recordTenantStorageUsage(int $bytes, $tenantId = null): void
+    {
+        if ($bytes <= 0) {
+            return;
+        }
+
+        $snapshot = ensureTenantStorageSnapshot($tenantId);
+        if (!$snapshot) {
+            return;
+        }
+
+        $snapshot->used_bytes += $bytes;
+        $snapshot->synced_at = now();
+        $snapshot->save();
+    }
+}
+
+if (!function_exists('releaseTenantStorageUsage')) {
+    function releaseTenantStorageUsage(int $bytes, $tenantId = null): void
+    {
+        if ($bytes <= 0) {
+            return;
+        }
+
+        $snapshot = ensureTenantStorageSnapshot($tenantId);
+        if (!$snapshot) {
+            return;
+        }
+
+        $snapshot->used_bytes = max($snapshot->used_bytes - $bytes, 0);
+        $snapshot->synced_at = now();
+        $snapshot->save();
+    }
+}
+
+if (!function_exists('storedFileSize')) {
+    function storedFileSize($path): int
+    {
+        if (empty($path)) {
+            return 0;
+        }
+
+        $storageSettings = getCompanyAllSettings();
+        $storageDriver = $storageSettings['storage_setting'] ?? 'local';
+
+        if ($storageDriver === 'local') {
+            $publicPath = public_path($path);
+            if (file_exists($publicPath)) {
+                return (int) filesize($publicPath);
+            }
+
+            $basePath = base_path($path);
+            return file_exists($basePath) ? (int) filesize($basePath) : 0;
+        }
+
+        try {
+            return (int) Storage::disk($storageDriver)->size($path);
+        } catch (\Throwable $th) {
+            return 0;
+        }
     }
 }
 
@@ -1024,20 +2122,20 @@ if (!function_exists('ticketVisibleQuery')) {
         }
 
         if ($user->isSuperAdmin()) {
-            return $query->where(function ($ticketQuery) {
-                $ticketQuery->where('status', 'Escalated')
-                    ->orWhereNotNull('escalated_at');
-            });
+            return $query->where('tenant_id', currentTenantId($user));
         }
 
         if ($user->isStudioAdmin()) {
-            return $query->where('studio_id', currentStudioId($user));
+            return $query->where('tenant_id', currentTenantId($user))->where('studio_id', currentStudioId($user));
         }
 
         return $query->where(function ($ticketQuery) use ($user) {
             $ticketQuery->where('created_by', $user->id)
-                ->orWhere('email', $user->email);
-        });
+                ->orWhere('email', $user->email)
+                ->orWhereHas('assignedEmployees', function ($employeeQuery) use ($user) {
+                    $employeeQuery->where('users.id', $user->id);
+                });
+        })->where('tenant_id', currentTenantId($user));
     }
 }
 
@@ -1343,6 +2441,36 @@ if (!function_exists('makeEmailLang')) {
     }
 }
 
+if (!function_exists('ticketAssignedUsers')) {
+    function ticketAssignedUsers($ticket)
+    {
+        if (!$ticket) {
+            return collect();
+        }
+
+        $ticket->loadMissing('assignedManagers', 'assignedEmployees', 'getAgentDetails');
+
+        $users = collect();
+
+        if ($ticket->relationLoaded('assignedManagers')) {
+            $users = $users->merge($ticket->assignedManagers);
+        }
+
+        if ($ticket->relationLoaded('assignedEmployees')) {
+            $users = $users->merge($ticket->assignedEmployees);
+        }
+
+        if ($ticket->is_assign && $ticket->getRelationValue('getAgentDetails')) {
+            $users->push($ticket->getRelationValue('getAgentDetails'));
+        }
+
+        return $users
+            ->filter()
+            ->unique('id')
+            ->values();
+    }
+}
+
 // This Function is for Sending Common Email Template Base On The Email Notification Setting.
 if (!function_exists('sendTicketEmail')) {
     function sendTicketEmail($templateName, $companySettings, $ticket, $request, &$error_msg)
@@ -1359,11 +2487,16 @@ if (!function_exists('sendTicketEmail')) {
         ];
         switch ($templateName) {
             case 'Send Mail To Agent':
-                $agent = User::where('id', $ticket->is_assign)->first();
-                if (!$agent)
+                $recipients = ticketAssignedUsers($ticket)
+                    ->pluck('email')
+                    ->filter()
+                    ->unique()
+                    ->values()
+                    ->all();
+                if (empty($recipients))
                     return;
                 $uArr['email'] = $request->email;
-                $recipientEmail = $agent->email;
+                $recipientEmail = $recipients;
                 break;
             case 'Send Mail To Customer':
                 $uArr['email'] = $request->email;
@@ -1387,12 +2520,17 @@ if (!function_exists('sendTicketEmail')) {
                 $recipientEmail = $ticket->email;
                 break;
             case 'Reply Mail To Agent':
-                $agent = User::where('id', $ticket->is_assign)->first();
-                if (!$agent)
+                $recipients = ticketAssignedUsers($ticket)
+                    ->pluck('email')
+                    ->filter()
+                    ->unique()
+                    ->values()
+                    ->all();
+                if (empty($recipients))
                     return;
                 unset($uArr['ticket_url']);
                 $uArr['ticket_description'] = $request->reply_description;
-                $recipientEmail = $agent->email;
+                $recipientEmail = $recipients;
                 break;
             case 'Reply Mail To Admin':
                 $agent = User::where('id', $ticket->is_assign)->first();
@@ -1415,7 +2553,11 @@ if (!function_exists('sendTicketEmail')) {
                 return;
         }
 
-        $response = Utility::sendEmailTemplate($templateName, [$recipientEmail], $uArr);
+        $response = Utility::sendEmailTemplate(
+            $templateName,
+            is_array($recipientEmail) ? $recipientEmail : [$recipientEmail],
+            $uArr
+        );
         if ((isset($response) && isset($response['is_success'])) && $response['is_success'] == false) {
             $error_msg = $response['error'];
         }
@@ -1567,13 +2709,74 @@ if (!function_exists('manageFrontToAdminPusher')) {
                 'latestMessage' => $ticket->latestMessages($ticket->id),
                 'unreadMessge' => $ticket->unreadMessge($ticket->id)->count(),
             ];
-            if ($ticket->is_assign == null) {
-                $channel = "ticket-reply-$ticket->created_by";
-                $event = "ticket-reply-event-$ticket->created_by";
-            } else {
-                $channel = "ticket-reply-$ticket->is_assign";
-                $event = "ticket-reply-event-$ticket->is_assign";
+
+            $recipientIds = ticketAssignedUsers($ticket)
+                ->pluck('id')
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            if (empty($recipientIds) && !empty($ticket->created_by)) {
+                $recipientIds = [(int) $ticket->created_by];
             }
+
+            foreach ($recipientIds as $recipientId) {
+                $channel = "ticket-reply-$recipientId";
+                $event = "ticket-reply-event-$recipientId";
+                $pusher->trigger($channel, $event, $data);
+            }
+        }
+    }
+}
+
+if (!function_exists('broadcastTicketAssignmentPusher')) {
+    function broadcastTicketAssignmentPusher($ticket, array $recipientIds = [])
+    {
+        $settings = getCompanyAllSettings();
+
+        if (
+            !(isset($settings['CHAT_MODULE']) && $settings['CHAT_MODULE'] == 'yes') ||
+            empty($settings['PUSHER_APP_KEY']) ||
+            empty($settings['PUSHER_APP_CLUSTER']) ||
+            empty($settings['PUSHER_APP_ID']) ||
+            empty($settings['PUSHER_APP_SECRET'])
+        ) {
+            return;
+        }
+
+        $recipientIds = collect($recipientIds)->map(fn ($id) => (int) $id)->filter()->unique()->values()->all();
+        if (empty($recipientIds)) {
+            $recipientIds = ticketAssignedUsers($ticket)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        }
+
+        if (empty($recipientIds)) {
+            return;
+        }
+
+        $pusher = new Pusher(
+            $settings['PUSHER_APP_KEY'],
+            $settings['PUSHER_APP_SECRET'],
+            $settings['PUSHER_APP_ID'],
+            [
+                'cluster' => $settings['PUSHER_APP_CLUSTER'],
+                'useTLS' => true,
+            ]
+        );
+
+        $data = [
+            'ticket_unique_id' => $ticket->id,
+            'ticket_number' => $ticket->ticket_id,
+            'subject' => $ticket->subject,
+            'message' => __('Ticket assignment updated successfully.'),
+            'manager_assignee_ids' => $ticket->assignedManagers()->pluck('users.id')->map(fn ($id) => (int) $id)->all(),
+            'employee_assignee_ids' => $ticket->assignedEmployees()->pluck('users.id')->map(fn ($id) => (int) $id)->all(),
+            'primary_manager_id' => (int) $ticket->is_assign,
+        ];
+
+        foreach ($recipientIds as $recipientId) {
+            $channel = "ticket-reply-$recipientId";
+            $event = "ticket-assignment-event-$recipientId";
             $pusher->trigger($channel, $event, $data);
         }
     }

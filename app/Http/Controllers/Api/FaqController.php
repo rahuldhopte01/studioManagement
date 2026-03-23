@@ -14,7 +14,10 @@ class FaqController extends Controller
 
     public function indexs(Request $request)
     {
-        $faqs = Faq::query();
+        $faqs = Faq::query()
+            ->when(currentTenantId(), function ($query, $tenantId) {
+                $query->where('tenant_id', $tenantId);
+            });
         
         if($request->search){
             $faqs->where('title', 'like', "%{$request->search}%");
@@ -46,6 +49,7 @@ class FaqController extends Controller
         }
 
         $post = [
+            'tenant_id' => currentTenantId(),
             'title'       => $request->title,
             'description' => $request->description,
         ];
@@ -61,7 +65,11 @@ class FaqController extends Controller
 
     public function update(Request $request)
     {
-        $faq = Faq::find($request->id);
+        $faq = Faq::query()
+            ->when(currentTenantId(), function ($query, $tenantId) {
+                $query->where('tenant_id', $tenantId);
+            })
+            ->find($request->id);
             
         if($faq)
         {
@@ -84,7 +92,11 @@ class FaqController extends Controller
 
     public function destroy(Request $request)
     {
-        $faq = Faq::find($request->id);
+        $faq = Faq::query()
+            ->when(currentTenantId(), function ($query, $tenantId) {
+                $query->where('tenant_id', $tenantId);
+            })
+            ->find($request->id);
 
         $data = [
             'faq'=>[],

@@ -3,7 +3,7 @@
 
        <div class="navbar-wrapper">
            <div class="m-header main-logo">
-               <a href="{{ route('admin.dashboard') }}" class="b-brand">
+               <a href="{{ dashboardHomeRoute() }}" class="b-brand">
                    <img src="{{ getFile(getSidebarLogo()) }}{{ '?' . time() }}"
                        alt="{{ config('app.name', 'TicketGo SaaS') }}" class="logo logo-lg">
                        <img src="{{ getFile(getFavIcon()) }}{{ '?' . time() }}"

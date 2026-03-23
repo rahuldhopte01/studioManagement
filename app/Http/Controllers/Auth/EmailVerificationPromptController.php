@@ -14,8 +14,14 @@ class EmailVerificationPromptController extends Controller
         $languageSelection = resolveLanguageSelection(isset($settings['default_language']) ? $settings['default_language'] : 'en');
         App::setLocale($languageSelection['lang']);
 
-        return $request->user()->hasVerifiedEmail()
-                    ? redirect()->intended(route($request->user()->landingRouteName()))
-                    : view('auth.verify-email', array_merge($languageSelection, ['settings' => $settings]));
+        if ($request->user()->hasVerifiedEmail()) {
+            $landingRoute = resolvePortalLandingRouteName($request->user());
+
+            return $landingRoute
+                ? redirect()->route($landingRoute)
+                : redirect()->route('login')->with('error', __('Your account does not currently have access to a portal.'));
+        }
+
+        return view('auth.verify-email', array_merge($languageSelection, ['settings' => $settings]));
     }
 }

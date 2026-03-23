@@ -16,7 +16,11 @@ class KnowledgebaseCategoryController extends Controller
     {
         $user = Auth::user();
         if ($user->isAbleTo('knowledgebase-category manage')) {
-            $knowledges_category = Knowledgebasecategory::get();
+            $knowledges_category = Knowledgebasecategory::query()
+                ->when(currentTenantId(), function ($query, $tenantId) {
+                    $query->where('tenant_id', $tenantId);
+                })
+                ->get();
             return view('admin.knowledgecategory.index', compact('knowledges_category'));
         } else {
             return redirect()->back()->with('error', 'Permission Denied.');
@@ -45,6 +49,7 @@ class KnowledgebaseCategoryController extends Controller
                 return redirect()->back()->with('error', $message->first());
             }
             $knowledgebasecategory = new Knowledgebasecategory();
+            $knowledgebasecategory->tenant_id = currentTenantId();
             $knowledgebasecategory->title = $request->title;
             $knowledgebasecategory->save();
             event(new CreateKnowledgeBaseCategory($request, $knowledgebasecategory));
@@ -58,7 +63,11 @@ class KnowledgebaseCategoryController extends Controller
     public function edit($id)
     {
         if (Auth::user()->isAbleTo('knowledgebase-category edit')) {
-            $knowledge_category = Knowledgebasecategory::find($id);
+            $knowledge_category = Knowledgebasecategory::query()
+                ->when(currentTenantId(), function ($query, $tenantId) {
+                    $query->where('tenant_id', $tenantId);
+                })
+                ->find($id);
             if ($knowledge_category) {
                 $settings = getCompanyAllSettings();
                 return view('admin.knowledgecategory.edit', compact('knowledge_category', 'settings'));
@@ -73,7 +82,12 @@ class KnowledgebaseCategoryController extends Controller
     public function update(Request $request, $id)
     {
         if (Auth::user()->isAbleTo('knowledgebase-category edit')) {
-            $knowledge_category = Knowledgebasecategory::where('id', $id)->first();
+            $knowledge_category = Knowledgebasecategory::query()
+                ->when(currentTenantId(), function ($query, $tenantId) {
+                    $query->where('tenant_id', $tenantId);
+                })
+                ->where('id', $id)
+                ->first();
             if ($knowledge_category) {
                 $knowledge_category->title = $request->title;
                 $knowledge_category->save();
@@ -90,7 +104,13 @@ class KnowledgebaseCategoryController extends Controller
     public function destroy($id)
     {
         if (Auth::user()->isAbleTo('knowledgebase-category delete')) {
-            $knowledge_category = Knowledgebasecategory::with('knowledgebase')->find($id);
+            $knowledge_category = Knowledgebasecategory::with(['knowledgebase' => function ($query) {
+                $query->when(currentTenantId(), function ($innerQuery, $tenantId) {
+                    $innerQuery->where('tenant_id', $tenantId);
+                });
+            }])->when(currentTenantId(), function ($query, $tenantId) {
+                $query->where('tenant_id', $tenantId);
+            })->find($id);
             if ($knowledge_category) {
                 if ($knowledge_category->knowledgebase->count() == 0) {
                     event(new DestroyKnowledgeBaseCategory($knowledge_category));

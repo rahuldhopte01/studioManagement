@@ -26,6 +26,17 @@ use App\Http\Controllers\MetaController;
 use App\Http\Controllers\StudioController;
 use App\Http\Controllers\ContactDiaryController;
 use App\Http\Controllers\NoticeBoardController;
+use App\Http\Controllers\PlatformDashboardController;
+use App\Http\Controllers\PlatformAnalyticsController;
+use App\Http\Controllers\PlatformBillingController;
+use App\Http\Controllers\PlatformPlanController;
+use App\Http\Controllers\PlatformSettingsController;
+use App\Http\Controllers\PlatformTenantController;
+use App\Http\Controllers\PlatformTopUpProductController;
+use App\Http\Controllers\BillingController;
+use App\Http\Controllers\SeatRequestController;
+use App\Http\Controllers\StripeWebhookController;
+use App\Http\Controllers\NotificationCenterController;
 
 require __DIR__ . '/auth.php';
 
@@ -49,9 +60,42 @@ Route::middleware(['web'])->group(function () {
     })->name('2faVerify')->middleware('2fa');
 });
 
-Route::name('admin.')->prefix('admin')->middleware(['auth', 'XSS'])->group(function () {
+Route::name('platform.')->prefix('platform')->middleware(['auth', 'XSS', 'portal.session', 'platform.owner'])->group(function () {
+    Route::get('dashboard', [PlatformDashboardController::class, 'index'])->name('dashboard');
+    Route::resource('plans', PlatformPlanController::class)->except(['show']);
+    Route::resource('top-up-products', PlatformTopUpProductController::class)->except(['show']);
+    Route::get('tenants', [PlatformTenantController::class, 'index'])->name('tenants.index');
+    Route::get('tenants/{tenant}', [PlatformTenantController::class, 'show'])->name('tenants.show');
+    Route::patch('tenants/{tenant}/trial', [PlatformTenantController::class, 'updateTrial'])->name('tenants.trial.update');
+    Route::post('tenants/{tenant}/reactivate', [PlatformTenantController::class, 'reactivate'])->name('tenants.reactivate');
+    Route::prefix('billing')->name('billing.')->group(function () {
+        Route::get('transactions', [PlatformBillingController::class, 'transactions'])->name('transactions');
+        Route::get('invoices', [PlatformBillingController::class, 'invoices'])->name('invoices');
+        Route::post('invoices/{invoice}/mark-paid', [PlatformBillingController::class, 'markInvoicePaid'])->name('invoices.mark-paid');
+        Route::get('failed-payments', [PlatformBillingController::class, 'failedPayments'])->name('failed-payments');
+    });
+    Route::get('analytics', [PlatformAnalyticsController::class, 'index'])->name('analytics.index');
+    Route::get('settings', [PlatformSettingsController::class, 'index'])->name('settings.index');
+    Route::put('settings', [PlatformSettingsController::class, 'update'])->name('settings.update');
+});
+
+Route::name('admin.')->prefix('admin')->middleware(['auth', 'XSS', 'portal.session'])->group(function () {
+    Route::get('/', function () {
+        $routeName = resolvePortalLandingRouteName(auth()->user());
+
+        abort_if(!$routeName, 403);
+
+        return redirect()->route($routeName);
+    })->name('home');
 
     Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('billing', [BillingController::class, 'index'])->name('billing.index');
+    Route::post('billing/checkout', [BillingController::class, 'checkout'])->name('billing.checkout');
+    Route::get('seat-requests', [SeatRequestController::class, 'index'])->name('seat-requests.index');
+    Route::get('my-seat-requests', [SeatRequestController::class, 'myRequests'])->name('seat-requests.mine');
+    Route::post('seat-requests', [SeatRequestController::class, 'store'])->name('seat-requests.store');
+    Route::post('seat-requests/{seatRequest}/approve', [SeatRequestController::class, 'approve'])->name('seat-requests.approve');
+    Route::post('seat-requests/{seatRequest}/reject', [SeatRequestController::class, 'reject'])->name('seat-requests.reject');
 
     Route::resource('studios', StudioController::class)->except(['show']);
     Route::resource('contact-diary', ContactDiaryController::class)
@@ -88,10 +132,12 @@ Route::name('admin.')->prefix('admin')->middleware(['auth', 'XSS'])->group(funct
     //Ticket Conversion Route
 
     Route::get('new-chat', [TicketConversionController::class, 'index'])->name('new.chat');
+    Route::get('ticket-history', [TicketConversionController::class, 'history'])->name('ticket-history');
     Route::get('get-all-ticket', [TicketConversionController::class, 'getallTicket'])->name('get.all.tickets');
 
     Route::get('ticketdetail/{id}', [TicketConversionController::class, 'getticketDetails'])->name('ticketdetail');
     Route::get('ticket/{id}/status/change', [TicketConversionController::class, 'statusChange'])->name('ticket.status.change');
+    Route::post('ticket/{id}/reopen', [TicketConversionController::class, 'reopen'])->name('ticket.reopen');
     Route::post('ticketreply/{id}', [TicketConversionController::class, 'replystore'])->name('reply.store');
     Route::get('ticketnote/{ticketId}', [TicketConversionController::class, 'ticketNote'])->name('ticket.note');
     Route::post('ticketnote/store/{ticketId}', [TicketConversionController::class, 'ticketNoteStore'])->name('ticket.note.store');
@@ -161,14 +207,24 @@ Route::name('admin.')->prefix('admin')->middleware(['auth', 'XSS'])->group(funct
     Route::post('role-update/{roleId}', [RoleController::class, 'update'])->name('role.update');
     Route::delete('role-delete/{roleId}', [RoleController::class, 'destroy'])->name('role.delete');
 
-    // AddOn Manager Page (disabled)
-    // Route::get('addon/list', [AddOnController::class, 'index'])->name('addon.list');
-    // Route::post('addon-enable', [AddOnController::class, 'addonEnable'])->name('addon.enable');
-    // Route::get('addon/add', [AddOnController::class, 'addAddOn'])->name('addon.add');
-    // Route::post('addon-install', [AddOnController::class, 'installAddon'])->name('addon.install');
+    // AddOn Manager Page
+    Route::get('addon/list', [AddOnController::class, 'index'])->name('addon.list');
+    Route::post('addon-enable', [AddOnController::class, 'addonEnable'])->name('addon.enable');
+    Route::get('addon/add', [AddOnController::class, 'addAddOn'])->name('addon.add');
+    Route::post('addon-install', [AddOnController::class, 'installAddon'])->name('addon.install');
 });
 
-Route::group(['middleware' => ['web', 'auth', 'verified', 'XSS']], function () {
+Route::group(['middleware' => ['web', 'auth', 'XSS', 'portal.session']], function () {
+    Route::prefix('notifications')->name('notifications.')->group(function () {
+        Route::get('/', [NotificationCenterController::class, 'index'])->name('index');
+        Route::get('/count', [NotificationCenterController::class, 'count'])->name('count');
+        Route::get('/dropdown', [NotificationCenterController::class, 'dropdown'])->name('dropdown');
+        Route::post('/mark-all-read', [NotificationCenterController::class, 'markAllRead'])->name('mark-all-read');
+        Route::post('/{notification}/read', [NotificationCenterController::class, 'markRead'])->name('mark-read');
+    });
+});
+
+Route::group(['middleware' => ['web', 'auth', 'verified', 'XSS', 'portal.session']], function () {
 
     Route::post('disable-language', [LanguageController::class, 'disableLang'])->name('disablelanguage');
 
@@ -229,6 +285,7 @@ Route::get('/config-cache', function () {
 
 //instgram & facebook webhook call
 Route::any('/meta/callback', [MetaController::class, 'handleWebhook'])->name('meta.callback')->withoutMiddleware([VerifyCsrfToken::class]);
+Route::post('/billing/stripe/webhook', StripeWebhookController::class)->name('billing.stripe.webhook')->withoutMiddleware([VerifyCsrfToken::class]);
 
 
 // Updater Routes

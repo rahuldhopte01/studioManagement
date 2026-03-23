@@ -59,6 +59,7 @@ class CategoryController extends Controller
             $category->parent_id = $request->parent_id ?? 0;
             $category->created_by = creatorId();
             $category->studio_id = currentStudioId();
+            $category->tenant_id = currentTenantId();
             $category->save();
             return redirect()->route('admin.category')->with('success', __('Category created successfully'));
         } else {

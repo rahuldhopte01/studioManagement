@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\NoticeBoard;
 use App\Models\Studio;
+use App\Services\NotificationCenterService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
@@ -62,6 +63,7 @@ class NoticeBoardController extends Controller
         }
 
         $noticeBoard = NoticeBoard::query()->create([
+            'tenant_id' => currentTenantId(),
             'title' => $request->title,
             'description' => $request->description,
             'publish_date' => $request->publish_date,
@@ -69,6 +71,7 @@ class NoticeBoardController extends Controller
         ]);
 
         $noticeBoard->studios()->sync($request->studio_ids);
+        app(NotificationCenterService::class)->notifyNoticeBoardPublished($noticeBoard->fresh('studios'));
 
         return redirect()->route('admin.notice-board.index')->with('success', __('Notice created successfully.'));
     }
@@ -112,6 +115,7 @@ class NoticeBoardController extends Controller
         ]);
 
         $noticeBoard->studios()->sync($request->studio_ids);
+        app(NotificationCenterService::class)->notifyNoticeBoardPublished($noticeBoard->fresh('studios'));
 
         return redirect()->route('admin.notice-board.index')->with('success', __('Notice updated successfully.'));
     }

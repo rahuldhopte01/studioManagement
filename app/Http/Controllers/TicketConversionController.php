@@ -9,6 +9,8 @@ use App\Models\Conversion;
 use App\Models\CustomField;
 use App\Models\Priority;
 use App\Models\TicketAudit;
+use App\Services\NotificationCenterService;
+use App\Services\TicketAssignmentService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Auth;
@@ -24,70 +26,102 @@ use Workdo\WhatsAppChatBotAndChat\Http\Controllers\SendWhatsAppMessageController
 
 class TicketConversionController extends Controller
 {
+    public function __construct(
+        protected NotificationCenterService $notificationCenter
+    ) {
+    }
+
     /**
      * Display a listing of the resource.
      */
     public function index(Request $request)
     {
-        if (Auth::user()->isAbleTo('ticket manage')) {
-            $tikcettype = Ticket::getTicketTypes();
-            $settings = getCompanyAllSettings();
-            $tickets = ticketVisibleQuery()
-                ->with('getAgentDetails', 'getCategory', 'getPriority', 'getTicketCreatedBy');
+        abort_unless(canAccessConversationPortal(Auth::user()), 403, 'Permission Denied.');
 
-            if ($request->tikcettype != null) {
-                if ($request->tikcettype == "Unassigned" || $request->tikcettype == "Assigned") {
-                    $tickets->where('is_ticket_assign_to_agent', $request->tikcettype);
-                } else {
-                    $tickets->where('type', $request->tikcettype);
-                }
+        $viewMode = $this->resolveViewMode($request);
+        $tikcettype = Ticket::getTicketTypes();
+        $settings = getCompanyAllSettings();
+        $activeTicketCount = $this->conversationTicketBaseQuery('active')->count();
+        $historyTicketCount = $this->conversationTicketBaseQuery('history')->count();
+        $tickets = $this->conversationTicketBaseQuery($viewMode)
+            ->with('getAgentDetails', 'getCategory', 'getPriority', 'getTicketCreatedBy');
+
+        if ($request->tikcettype != null) {
+            if ($request->tikcettype == "Unassigned" || $request->tikcettype == "Assigned") {
+                $tickets->where('is_ticket_assign_to_agent', $request->tikcettype);
+            } else {
+                $tickets->where('type', $request->tikcettype);
             }
-
-            if ($request->priority != null) {
-                $tickets->where('priority', $request->priority);
-            }
-
-            if ($request->status != null) {
-                $tickets->where('status', $request->status);
-            }
-
-            if ($request->tags != null) {
-                $tickets->whereRaw("FIND_IN_SET(?, tags_id)", [$request->tags]);
-            }
-
-
-            $tickets = $tickets->orderBy('id', 'desc')->get();
-
-            $totalticket = $tickets->count();
-            $ticketsWithMessages = $tickets->map(function ($ticket) {
-                $latestMessage = $ticket->latestMessages($ticket->id);
-                $unreadMessageCount = $ticket->unreadMessge($ticket->id)->count();
-                $ticket->tag = $ticket->getTagsAttribute();
-                $ticket->latest_message = $latestMessage;
-                $ticket->unread = $unreadMessageCount;
-                $ticket->ticket_id = moduleIsActive('TicketNumber') ? TicketNumber::ticketNumberFormat($ticket->id) : $ticket->ticket_id;
-                return $ticket;
-            });
-
-            if ($request->ajax()) {
-                return response()->json([
-                    'tickets' => $ticketsWithMessages,
-                ]);
-            }
-            $priorities = applyStudioScope(Priority::where('created_by', creatorId()))->get();
-
-
-            return view('admin.chats.new-chat', compact('tickets', 'tikcettype', 'totalticket', 'settings', 'priorities'));
-        } else {
-            return redirect()->back()->with('error', 'Permission Denied.');
         }
+
+        if ($request->priority != null) {
+            $tickets->where('priority', $request->priority);
+        }
+
+        if ($viewMode === 'active' && $request->status != null) {
+            $tickets->where('status', $request->status);
+        }
+
+        if ($request->tags != null) {
+            $tickets->whereRaw("FIND_IN_SET(?, tags_id)", [$request->tags]);
+        }
+
+
+        $tickets = $tickets->orderBy('id', 'desc')->get();
+
+        $totalticket = $tickets->count();
+        $ticketsWithMessages = $tickets->map(function ($ticket) {
+            $latestMessage = $ticket->latestMessages($ticket->id);
+            $unreadMessageCount = $ticket->unreadMessge($ticket->id)->count();
+            $ticket->tag = $ticket->getTagsAttribute();
+            $ticket->latest_message = $latestMessage;
+            $ticket->unread = $unreadMessageCount;
+            $ticket->ticket_id = moduleIsActive('TicketNumber') ? TicketNumber::ticketNumberFormat($ticket->id) : $ticket->ticket_id;
+            return $ticket;
+        });
+
+        if ($request->ajax()) {
+            return response()->json([
+                'tickets' => $ticketsWithMessages,
+            ]);
+        }
+        $priorities = applyStudioScope(Priority::where('created_by', creatorId()))->get();
+
+
+        $pageTitle = $viewMode === 'history' ? __('Ticket History') : __('Manage Conversations');
+
+        return view('admin.chats.new-chat', compact(
+            'tickets',
+            'tikcettype',
+            'totalticket',
+            'settings',
+            'priorities',
+            'viewMode',
+            'activeTicketCount',
+            'historyTicketCount',
+            'pageTitle'
+        ));
+    }
+
+    public function history(Request $request)
+    {
+        $request->merge(['view' => 'history']);
+
+        return $this->index($request);
     }
 
 
     public function getallTicket(Request $request)
     {
-        $tickets = ticketVisibleQuery()
+        $tickets = $this->conversationTicketBaseQuery($this->resolveViewMode($request))
             ->where('id', '<', $request->lastTicketId)
+            ->when($request->ticketType, function ($query, $ticketType) {
+                if ($ticketType === 'Unassigned' || $ticketType === 'Assigned') {
+                    return $query->where('is_ticket_assign_to_agent', $ticketType);
+                }
+
+                return $query->where('type', $ticketType);
+            })
             ->orderBy('id', 'desc')
             ->take(5)
             ->get();
@@ -109,7 +143,7 @@ class TicketConversionController extends Controller
     public function getticketDetails($ticket_id)
     {
         $ticket = ticketVisibleQuery()
-            ->with('conversions')
+            ->with(['conversions', 'assignedManagers', 'assignedEmployees', 'audits.performer'])
             ->find($ticket_id);
 
         if ($ticket) {
@@ -124,6 +158,7 @@ class TicketConversionController extends Controller
 
             $status = $ticket->status;
             $users = getStudioAdminsQuery($ticket->studio_id)->get();
+            $employees = getStudioEmployeesQuery($ticket->studio_id)->get();
             $categories = Category::where('created_by', creatorId())
                 ->where('studio_id', $ticket->studio_id)
                 ->get();
@@ -134,6 +169,18 @@ class TicketConversionController extends Controller
             $tikcettype = Ticket::getTicketTypes();
             $customFields = CustomField::where('id', '>', '7')->get();
             $settings = getCompanyAllSettings();
+            $isHistoryMode = request()->get('view') === 'history' || $ticket->status === 'Resolved';
+            $canReopenResolved = $ticket->status === 'Resolved' && (Auth::user()->isSuperAdmin() || Auth::user()->isStudioAdmin());
+            $resolvedAudit = $ticket->audits->where('action', 'resolved')->sortByDesc('created_at')->first();
+            $reopenedAudits = $ticket->audits->where('action', 'reopened')->sortByDesc('created_at')->values();
+            $historySummary = [
+                'resolved_at' => $ticket->reslove_at,
+                'resolved_by' => optional(optional($resolvedAudit)->performer)->name,
+                'last_updated_at' => $ticket->updated_at,
+                'reopened_count' => $reopenedAudits->count(),
+                'last_reopened_at' => optional($reopenedAudits->first())->created_at,
+                'last_reopened_by' => optional(optional($reopenedAudits->first())->performer)->name,
+            ];
 
             if (moduleIsActive('TicketNumber')) {
                 $ticketNumber = TicketNumber::ticketNumberFormat($ticket->id);
@@ -141,7 +188,19 @@ class TicketConversionController extends Controller
                 $ticketNumber = $ticket->ticket_id;
             }
 
-            $tickethtml = view('admin.chats.new-chat-messge', compact('ticket', 'users', 'categoryTree', 'priorities', 'tikcettype', 'customFields', 'settings'))->render();
+            $tickethtml = view('admin.chats.new-chat-messge', compact(
+                'ticket',
+                'users',
+                'employees',
+                'categoryTree',
+                'priorities',
+                'tikcettype',
+                'customFields',
+                'settings',
+                'isHistoryMode',
+                'canReopenResolved',
+                'historySummary'
+            ))->render();
 
 
             $response = [
@@ -152,6 +211,9 @@ class TicketConversionController extends Controller
                 'ticketNumber' => $ticketNumber,
                 'currentTicket' => $ticket,
                 'encryptedTicketId' => encrypt($ticket->ticket_id),
+                'is_history_mode' => $isHistoryMode,
+                'can_reopen_resolved' => $canReopenResolved,
+                'reopen_url' => route('admin.ticket.reopen', ['id' => $ticket->id]),
             ];
             return json_encode($response);
         } else {
@@ -169,6 +231,13 @@ class TicketConversionController extends Controller
             $ticket = ticketVisibleQuery()->find($id);
             $settings = getCompanyAllSettings();
             if ($ticket) {
+                if ($ticket->status === 'Resolved') {
+                    return [
+                        'status' => 'error',
+                        'message' => __('Resolved tickets can only be reopened.'),
+                    ];
+                }
+
                 $oldStatus = $ticket->status;
                 $ticket->status = $status;
                 if ($status == 'Resolved') {
@@ -176,6 +245,9 @@ class TicketConversionController extends Controller
                 }
                 $ticket->save();
                 $this->auditTicket($ticket, 'status_changed', ['status' => $oldStatus], ['status' => $ticket->status]);
+                if ($status === 'Resolved') {
+                    $this->auditTicket($ticket, 'resolved', ['status' => $oldStatus], ['status' => $ticket->status], __('Ticket marked as resolved.'));
+                }
                 event(new UpdateTicketStatus($ticket, $request));
                 if ($status == 'Closed') {
                     // Send Email To The Ticket User
@@ -183,9 +255,19 @@ class TicketConversionController extends Controller
                     sendTicketEmail('Ticket Close', $settings, $ticket, $ticket, $error_msg);
                 }
 
+                $this->notificationCenter->notifyTicketStatusChanged(
+                    $ticket->fresh(['assignedManagers', 'assignedEmployees', 'getTicketCreatedBy', 'getAgentDetails']),
+                    $oldStatus,
+                    $ticket->status,
+                    $user
+                );
+
 
                 $data['status'] = 'success';
                 $data['message'] = __('Ticket status changed successfully.');
+                $data['redirect_url'] = $status === 'Resolved'
+                    ? route('admin.ticket-history', ['ticket_id' => $ticket->id])
+                    : route('admin.new.chat', ['ticket_id' => $ticket->id, 'view' => 'active']);
                 return $data;
             } else {
                 $data['status'] = 'error';
@@ -199,6 +281,56 @@ class TicketConversionController extends Controller
         }
     }
 
+    public function reopen(Request $request, $id)
+    {
+        $user = Auth::user();
+
+        if (!$user || !($user->isSuperAdmin() || $user->isStudioAdmin())) {
+            return response()->json([
+                'status' => 'error',
+                'message' => __('Permission Denied.'),
+            ], 403);
+        }
+
+        $ticket = ticketVisibleQuery()->find($id);
+
+        if (!$ticket) {
+            return response()->json([
+                'status' => 'error',
+                'message' => __('Ticket not found'),
+            ], 404);
+        }
+
+        if ($ticket->status !== 'Resolved') {
+            return response()->json([
+                'status' => 'error',
+                'message' => __('Only resolved tickets can be reopened.'),
+            ]);
+        }
+
+        $oldStatus = $ticket->status;
+        $ticket->status = 'In Progress';
+        $ticket->reslove_at = null;
+        $ticket->save();
+
+        $this->auditTicket($ticket, 'status_changed', ['status' => $oldStatus], ['status' => $ticket->status]);
+        $this->auditTicket($ticket, 'reopened', ['status' => $oldStatus], ['status' => $ticket->status], __('Ticket reopened.'));
+        event(new UpdateTicketStatus($ticket, $request));
+
+        $this->notificationCenter->notifyTicketStatusChanged(
+            $ticket->fresh(['assignedManagers', 'assignedEmployees', 'getTicketCreatedBy', 'getAgentDetails']),
+            $oldStatus,
+            $ticket->status,
+            $user
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'message' => __('Ticket reopened successfully.'),
+            'redirect_url' => route('admin.new.chat', ['ticket_id' => $ticket->id, 'view' => 'active']),
+        ]);
+    }
+
 
     public function replystore(Request $request, $ticket_id)
     {
@@ -210,6 +342,12 @@ class TicketConversionController extends Controller
             $description = $request->reply_description;
 
             if ($ticket) {
+                if ($ticket->status === 'Resolved') {
+                    return response()->json([
+                        'status' => 'error',
+                        'message' => __('Resolved tickets are read-only until reopened.'),
+                    ]);
+                }
                 if ($description !== null || $request->hasfile('reply_attachments')) {
                     if ($ticket->type === 'Whatsapp' && UserState::where('ticket_id', $ticket->id)->where('state', 'existing_chat')->exists() && moduleIsActive('WhatsAppChatBotAndChat')) {
                         $whatsappController = new SendWhatsAppMessageController();
@@ -259,6 +397,17 @@ class TicketConversionController extends Controller
                         $settings = getCompanyAllSettings();
                         // Manage Pusher
                         manageAdminToFrontPusher($conversion, $ticket);
+
+                        $ticket = $ticket->fresh(['assignedManagers', 'assignedEmployees', 'getTicketCreatedBy', 'getAgentDetails']);
+                        $this->notificationCenter->notifyTicketReply($ticket, $conversion, $user);
+                        if ($previousStatus !== $ticket->status) {
+                            $this->notificationCenter->notifyTicketStatusChanged(
+                                $ticket,
+                                $previousStatus,
+                                $ticket->status,
+                                $user
+                            );
+                        }
 
                         // **Email Notifications**
                         $error_msg = '';
@@ -336,6 +485,12 @@ class TicketConversionController extends Controller
         if (Auth::user()->isAbleTo('tiketnote store')) {
             $ticket = ticketVisibleQuery()->where('id', $ticketId)->first();
             if ($ticket) {
+                if ($ticket->status === 'Resolved') {
+                    return response()->json([
+                        'status' => false,
+                        'message' => __('Resolved tickets are read-only until reopened.')
+                    ]);
+                }
                 $oldNote = $ticket->note;
                 $ticket->note = $request->ticketPrivatnote ?? '';
                 $ticket->save();
@@ -360,32 +515,76 @@ class TicketConversionController extends Controller
 
     public function assignChange(Request $request, $id)
     {
-        $assign = $request->assign;
+        $user = Auth::user();
+        if (!$user || !($user->isSuperAdmin() || $user->isStudioAdmin())) {
+            return [
+                'status' => 'error',
+                'message' => __('Permission Denied.'),
+            ];
+        }
+
         $ticket = ticketVisibleQuery()->find($id);
         if ($ticket) {
-            $assignedUser = User::query()
-                ->where('id', $assign)
-                ->whereIn('type', [User::ROLE_STUDIO_ADMIN, 'agent'])
-                ->where('studio_id', $ticket->studio_id)
-                ->first();
-            if (!$assignedUser) {
-                $data['status'] = 'error';
-                $data['message'] = __('Selected studio admin was not found in this studio.');
-                return $data;
+            if ($ticket->status === 'Resolved') {
+                return [
+                    'status' => 'error',
+                    'message' => __('Resolved tickets are read-only until reopened.'),
+                ];
             }
+            try {
+                $oldAssign = $ticket->is_assign;
+                $assignmentService = app(TicketAssignmentService::class);
+                $assignmentSummary = $assignmentService->assign(
+                    $ticket,
+                    (array) $request->input('assign', []),
+                    (array) $request->input('employee_assign', []),
+                    $ticket->is_assign
+                );
 
-            $oldAssign = $ticket->is_assign;
-            $ticket->is_assign = $assign;
-            $ticket->is_ticket_assign_to_agent = "Assigned";
-            $ticket->save();
-            $this->auditTicket($ticket, 'assigned', ['is_assign' => $oldAssign], ['is_assign' => $ticket->is_assign]);
-            $data['status'] = 'success';
-            $data['message'] = __('Ticket assign successfully.');
-            return $data;
+                $this->auditTicket(
+                    $ticket,
+                    'assigned',
+                    [
+                        'is_assign' => $oldAssign,
+                        'manager_assignee_ids' => $assignmentSummary['old_manager_ids'],
+                        'employee_assignee_ids' => $assignmentSummary['old_employee_ids'],
+                    ],
+                    [
+                        'is_assign' => $assignmentSummary['primary_manager_id'],
+                        'manager_assignee_ids' => $assignmentSummary['new_manager_ids'],
+                        'employee_assignee_ids' => $assignmentSummary['new_employee_ids'],
+                    ]
+                );
+
+                broadcastTicketAssignmentPusher(
+                    $ticket->fresh(['assignedManagers', 'assignedEmployees']),
+                    array_values(array_unique(array_merge(
+                        $assignmentSummary['new_manager_ids'],
+                        $assignmentSummary['new_employee_ids']
+                    )))
+                );
+
+                $this->notificationCenter->notifyTicketAssignmentChanged(
+                    $ticket->fresh(['assignedManagers', 'assignedEmployees', 'getTicketCreatedBy', 'getAgentDetails', 'studio', 'tenant']),
+                    $assignmentSummary,
+                    $user
+                );
+
+                return [
+                    'status' => 'success',
+                    'message' => __('Ticket assignment updated successfully.'),
+                ];
+            } catch (\InvalidArgumentException $exception) {
+                return [
+                    'status' => 'error',
+                    'message' => $exception->getMessage(),
+                ];
+            }
         } else {
-            $data['status'] = 'error';
-            $data['message'] = __('Ticket not found');
-            return $data;
+            return [
+                'status' => 'error',
+                'message' => __('Ticket not found'),
+            ];
         }
     }
 
@@ -396,6 +595,11 @@ class TicketConversionController extends Controller
         $category = $request->category;
         $ticket = ticketVisibleQuery()->find($id);
         if ($ticket) {
+            if ($ticket->status === 'Resolved') {
+                $data['status'] = 'error';
+                $data['message'] = __('Resolved tickets are read-only until reopened.');
+                return $data;
+            }
             $categoryModel = Category::query()
                 ->where('id', $category)
                 ->where('studio_id', $ticket->studio_id)
@@ -425,6 +629,11 @@ class TicketConversionController extends Controller
         $priority = $request->priority;
         $ticket = ticketVisibleQuery()->find($id);
         if ($ticket) {
+            if ($ticket->status === 'Resolved') {
+                $data['status'] = 'error';
+                $data['message'] = __('Resolved tickets are read-only until reopened.');
+                return $data;
+            }
             $priorityModel = Priority::query()
                 ->where('id', $priority)
                 ->where('studio_id', $ticket->studio_id)
@@ -456,6 +665,12 @@ class TicketConversionController extends Controller
         $ticket = ticketVisibleQuery()->find($id);
 
         if ($ticket) {
+            if ($ticket->status === 'Resolved') {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => __('Resolved tickets are read-only until reopened.')
+                ]);
+            }
             $validation = [
                 'name' => 'required|string|max:255',
             ];
@@ -490,6 +705,12 @@ class TicketConversionController extends Controller
         $ticket = ticketVisibleQuery()->find($id);
 
         if ($ticket) {
+            if ($ticket->status === 'Resolved') {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => __('Resolved tickets are read-only until reopened.')
+                ]);
+            }
             $validation = [
                 'email' => 'required|string|email|max:255',
             ];
@@ -524,6 +745,12 @@ class TicketConversionController extends Controller
         $ticket = ticketVisibleQuery()->find($id);
 
         if ($ticket) {
+            if ($ticket->status === 'Resolved') {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => __('Resolved tickets are read-only until reopened.')
+                ]);
+            }
             $validation = [
                 'subject' => 'required|string|max:255',
             ];
@@ -688,6 +915,12 @@ class TicketConversionController extends Controller
     {
         $ticket = ticketVisibleQuery()->find($ticket_id);
         if ($ticket) {
+            if ($ticket->status === 'Resolved') {
+                return response()->json([
+                    'status' => false,
+                    'message' => __('Resolved tickets are read-only until reopened.')
+                ]);
+            }
             CustomField::saveData($ticket, $request->customField);
             $this->auditTicket($ticket, 'custom_field_updated', null, null, __('Ticket custom fields were updated.'));
             return response()->json([
@@ -720,6 +953,13 @@ class TicketConversionController extends Controller
             ], 404);
         }
 
+        if ($ticket->status === 'Resolved') {
+            return response()->json([
+                'status' => 'error',
+                'message' => __('Resolved tickets are read-only until reopened.'),
+            ], 422);
+        }
+
         $oldStatus = $ticket->status;
         $ticket->status = 'Escalated';
         $ticket->escalated_by_user_id = $user->id;
@@ -734,6 +974,10 @@ class TicketConversionController extends Controller
             ['status' => $ticket->status, 'escalated_by_user_id' => $ticket->escalated_by_user_id],
             $ticket->escalation_note
         );
+
+        $ticket = $ticket->fresh(['assignedManagers', 'assignedEmployees', 'getTicketCreatedBy', 'getAgentDetails', 'tenant']);
+        $this->notificationCenter->notifyTicketEscalated($ticket, $user);
+        $this->notificationCenter->notifyTicketStatusChanged($ticket, $oldStatus, $ticket->status, $user);
 
         return response()->json([
             'status' => 'success',
@@ -752,5 +996,25 @@ class TicketConversionController extends Controller
             'new_value' => $newValue,
             'note' => $note,
         ]);
+    }
+
+    protected function resolveViewMode(Request $request): string
+    {
+        if ($request->routeIs('admin.ticket-history')) {
+            return 'history';
+        }
+
+        return $request->get('view') === 'history' ? 'history' : 'active';
+    }
+
+    protected function conversationTicketBaseQuery(string $viewMode)
+    {
+        $query = ticketVisibleQuery();
+
+        if ($viewMode === 'history') {
+            return $query->where('status', 'Resolved');
+        }
+
+        return $query->where('status', '!=', 'Resolved');
     }
 }

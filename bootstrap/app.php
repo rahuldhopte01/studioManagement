@@ -15,11 +15,17 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->web(prepend: [
+            \App\Http\Middleware\EnsureCanonicalHost::class,
+        ]);
+
         // RouteMiddleware / Alias
         $middleware->alias([
             'XSS' => \App\Http\Middleware\XSS::class,
             'ModuleCheckEnable' => \App\Http\Middleware\CheckModuleEnable::class,
             'updater' => \App\Http\Middleware\CheckUpdater::class,
+            'platform.owner' => \App\Http\Middleware\EnsurePlatformOwner::class,
+            'portal.session' => \App\Http\Middleware\EnsurePortalSessionIsValid::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

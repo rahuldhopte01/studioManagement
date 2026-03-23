@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 class Settings extends Model
 {
     protected $fillable = [
-        'name', 'value', 'created_by'
+        'name', 'value', 'created_by', 'tenant_id'
     ];
 
     public function settings($key)

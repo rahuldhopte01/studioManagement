@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Role;
 use App\Models\Studio;
 use App\Models\User;
+use App\Models\Permission;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -24,13 +25,9 @@ class LoginLandingTest extends TestCase
         $studioAdmin = $this->makeUser('studioadmin@example.com', User::ROLE_STUDIO_ADMIN, $studio->id, $superAdmin->id, $superAdmin->id);
         $employee = $this->makeUser('employee@example.com', User::ROLE_EMPLOYEE, $studio->id, $superAdmin->id, $superAdmin->id);
 
-        $this->makeRole(User::ROLE_SUPER_ADMIN, 0);
-        $this->makeRole(User::ROLE_STUDIO_ADMIN, $superAdmin->id);
-        $this->makeRole(User::ROLE_EMPLOYEE, $superAdmin->id);
-
-        $superAdmin->addRole(Role::where('name', User::ROLE_SUPER_ADMIN)->first());
-        $studioAdmin->addRole(Role::where('name', User::ROLE_STUDIO_ADMIN)->first());
-        $employee->addRole(Role::where('name', User::ROLE_EMPLOYEE)->first());
+        $this->assignPermissions($superAdmin, ['dashboard manage']);
+        $this->assignPermissions($studioAdmin, ['dashboard manage', 'ticket manage']);
+        $this->assignPermissions($employee, ['ticket manage']);
 
         $this->post(route('login'), [
             'email' => $superAdmin->email,
@@ -61,6 +58,9 @@ class LoginLandingTest extends TestCase
 
         $superAdmin = $this->makeUser('admin@example.com', User::ROLE_SUPER_ADMIN, $studio->id, 0, 0);
         $employee = $this->makeUser('employee@example.com', User::ROLE_EMPLOYEE, $studio->id, $superAdmin->id, $superAdmin->id);
+
+        $this->assignPermissions($superAdmin, ['dashboard manage']);
+        $this->assignPermissions($employee, ['ticket manage']);
 
         $this->actingAs($superAdmin)
             ->get(route('home'))
@@ -94,5 +94,33 @@ class LoginLandingTest extends TestCase
             ['name' => $name],
             ['created_by' => $createdBy]
         );
+    }
+
+    private function assignPermissions(User $user, array $permissions): void
+    {
+        $role = $this->makeRole($user->type, $user->rootOwnerId());
+
+        foreach ($permissions as $permissionName) {
+            $permission = Permission::firstOrCreate(
+                ['name' => $permissionName],
+                [
+                    'guard_name' => 'web',
+                    'module' => 'General',
+                    'created_by' => 0,
+                ]
+            );
+
+            if (!$role->hasPermission($permissionName)) {
+                $role->givePermission($permission);
+            }
+
+            if (!$user->isAbleTo($permissionName)) {
+                $user->givePermission($permission);
+            }
+        }
+
+        if (!$user->hasRole($role->name)) {
+            $user->addRole($role);
+        }
     }
 }

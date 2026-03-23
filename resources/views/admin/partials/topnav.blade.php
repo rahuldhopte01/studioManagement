@@ -53,7 +53,36 @@
                 </li>
             </ul>
         </div>
-        <ul class="list-unstyled mb-0">
+        <ul class="list-unstyled mb-0 d-flex align-items-center gap-2">
+            <li class="dropdown dash-h-item drp-notification">
+                <a class="dash-head-link dropdown-toggle arrow-none me-0 portal-notification-trigger" data-bs-toggle="dropdown" href="#"
+                    role="button" aria-haspopup="false" aria-expanded="false" id="portal-notification-trigger">
+                    <div class="portal-notification-bell">
+                        <i class="ti ti-bell"></i>
+                        <span class="portal-notification-badge d-none" id="portal-notification-badge">0</span>
+                    </div>
+                </a>
+                <div class="dropdown-menu dash-h-dropdown dropdown-menu-end portal-notification-dropdown">
+                    <div class="portal-notification-header">
+                        <div>
+                            <h6 class="mb-0">{{ __('Notifications') }}</h6>
+                            <small class="text-muted">{{ __('Actionable alerts for your portal account') }}</small>
+                        </div>
+                        <button type="button" class="btn btn-link btn-sm p-0 js-notification-mark-all d-none" id="portal-notification-mark-all">
+                            {{ __('Mark all read') }}
+                        </button>
+                    </div>
+                    <div class="portal-notification-list" id="portal-notification-list">
+                        <div class="portal-notification-empty">
+                            <i class="ti ti-loader-2"></i>
+                            <span>{{ __('Loading notifications...') }}</span>
+                        </div>
+                    </div>
+                    <div class="portal-notification-footer">
+                        <a href="{{ route('notifications.index') }}">{{ __('View all notifications') }}</a>
+                    </div>
+                </div>
+            </li>
             <li class="dropdown dash-h-item drp-language">
                 <a class="dash-head-link dropdown-toggle arrow-none me-0" data-bs-toggle="dropdown" href="#"
                     role="button" aria-haspopup="false" aria-expanded="false">

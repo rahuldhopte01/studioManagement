@@ -10,7 +10,7 @@ class Knowledgebasecategory extends Model
     use HasFactory;
     protected $table = 'knowledge_base_category';
     protected $fillable = [
-        'title'
+        'tenant_id', 'title'
     ];
 
     public function knowledgebase()

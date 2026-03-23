@@ -9,6 +9,7 @@ class Priority extends Model
 {
     use HasFactory;
     protected $fillable = [
+        'tenant_id',
         'name',
         'color',
         'created_by',

@@ -14,7 +14,10 @@ class StudioController extends Controller
             return redirect()->back()->with('error', __('Permission Denied.'));
         }
 
-        $studios = Studio::query()->orderBy('name')->get();
+        $studios = Studio::query()
+            ->where('tenant_id', currentTenantId())
+            ->orderBy('name')
+            ->get();
 
         return view('admin.studios.index', compact('studios'));
     }
@@ -45,6 +48,7 @@ class StudioController extends Controller
 
         $validated['is_active'] = $request->boolean('is_active', true);
         $validated['created_by'] = creatorId();
+        $validated['tenant_id'] = currentTenantId();
 
         Studio::create($validated);
 
@@ -57,6 +61,8 @@ class StudioController extends Controller
             return redirect()->back()->with('error', __('Permission Denied.'));
         }
 
+        abort_if($studio->tenant_id !== currentTenantId(), 403, 'Permission Denied.');
+
         return view('admin.studios.edit', compact('studio'));
     }
 
@@ -65,6 +71,8 @@ class StudioController extends Controller
         if (!Auth::user()->isAbleTo('studio edit')) {
             return redirect()->back()->with('error', __('Permission Denied.'));
         }
+
+        abort_if($studio->tenant_id !== currentTenantId(), 403, 'Permission Denied.');
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -87,6 +95,8 @@ class StudioController extends Controller
         if (!Auth::user()->isAbleTo('studio delete')) {
             return redirect()->back()->with('error', __('Permission Denied.'));
         }
+
+        abort_if($studio->tenant_id !== currentTenantId(), 403, 'Permission Denied.');
 
         if ($studio->users()->exists() || $studio->tickets()->exists()) {
             return redirect()->back()->with('error', __('Studio can not be deleted while users or tickets are assigned to it.'));

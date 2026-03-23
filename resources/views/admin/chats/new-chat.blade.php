@@ -1,11 +1,11 @@
 @extends('layouts.admin')
 @section('page-title')
-    {{ __('Manage Conversations') }}
+    {{ $pageTitle ?? __('Manage Conversations') }}
 @endsection
 
 @section('breadcrumb')
     <li class="breadcrumb-item mt-1"><a href="{{ route('admin.dashboard') }}">{{ __('Home') }}</a></li>
-    <li class="breadcrumb-item mt-1" style="color: #293240">{{ __('Conversations') }}</li>
+    <li class="breadcrumb-item mt-1" style="color: #293240">{{ $pageTitle ?? __('Conversations') }}</li>
 @endsection
 @php
     $setting = getCompanyAllSettings();
@@ -50,7 +50,8 @@
             <div class="mt-2">
                 <div class="card">
                     <div class="card-body">
-                        <form action="{{ route('admin.new.chat') }}" id="filter_ticket" method="GET">
+                        <form action="{{ ($viewMode ?? 'active') === 'history' ? route('admin.ticket-history') : route('admin.new.chat') }}" id="filter_ticket" method="GET">
+                            <input type="hidden" name="view" value="{{ $viewMode ?? 'active' }}">
                             <div class="row align-items-center justify-content-end">
                                 <div class="col-xl-10">
                                     <div class="row row-gap justify-content-end">
@@ -68,35 +69,34 @@
                                                 </select>
                                             </div>
                                         </div>
-                                        <div class="col-md-4 col-sm-6 col-12">
-                                            <div class="btn-box">
-                                                <label class="form-label text-dark">{{ __('Status') }}</label>
-                                                <select class="form-control" name="status">
-                                                    <option value="">{{ __('Select Status') }}</option>
-                                                    <option value="New Ticket" {{ request('status') === 'New Ticket' ? 'selected' : '' }}>
-                                                        {{ __('New Ticket') }}
-                                                    </option>
-                                                    <option value="In Progress" {{ request('status') === 'In Progress' ? 'selected' : '' }}>
-                                                        {{ __('In Progress') }}
-                                                    </option>
-                                                    <option value="On Hold" {{ request('status') === 'On Hold' ? 'selected' : '' }}>
-                                                        {{ __('On Hold') }}
-                                                    </option>
-                                                    <option value="Waiting for Employee" {{ request('status') === 'Waiting for Employee' ? 'selected' : '' }}>
-                                                        {{ __('Waiting for Employee') }}
-                                                    </option>
-                                                    <option value="Escalated" {{ request('status') === 'Escalated' ? 'selected' : '' }}>
-                                                        {{ __('Escalated') }}
-                                                    </option>
-                                                    <option value="Closed" {{ request('status') === 'Closed' ? 'selected' : '' }}>
-                                                        {{ __('Closed') }}
-                                                    </option>
-                                                    <option value="Resolved" {{ request('status') === 'Resolved' ? 'selected' : '' }}>
-                                                        {{ __('Resolved') }}
-                                                    </option>
-                                                </select>
+                                        @if (($viewMode ?? 'active') === 'active')
+                                            <div class="col-md-4 col-sm-6 col-12">
+                                                <div class="btn-box">
+                                                    <label class="form-label text-dark">{{ __('Status') }}</label>
+                                                    <select class="form-control" name="status">
+                                                        <option value="">{{ __('Select Status') }}</option>
+                                                        <option value="New Ticket" {{ request('status') === 'New Ticket' ? 'selected' : '' }}>
+                                                            {{ __('New Ticket') }}
+                                                        </option>
+                                                        <option value="In Progress" {{ request('status') === 'In Progress' ? 'selected' : '' }}>
+                                                            {{ __('In Progress') }}
+                                                        </option>
+                                                        <option value="On Hold" {{ request('status') === 'On Hold' ? 'selected' : '' }}>
+                                                            {{ __('On Hold') }}
+                                                        </option>
+                                                        <option value="Waiting for Employee" {{ request('status') === 'Waiting for Employee' ? 'selected' : '' }}>
+                                                            {{ __('Waiting for Employee') }}
+                                                        </option>
+                                                        <option value="Escalated" {{ request('status') === 'Escalated' ? 'selected' : '' }}>
+                                                            {{ __('Escalated') }}
+                                                        </option>
+                                                        <option value="Closed" {{ request('status') === 'Closed' ? 'selected' : '' }}>
+                                                            {{ __('Closed') }}
+                                                        </option>
+                                                    </select>
+                                                </div>
                                             </div>
-                                        </div>
+                                        @endif
                                     </div>
                                 </div>
                                 <div class="col-auto">
@@ -108,7 +108,7 @@
                                                 data-original-title="{{ __('apply') }}">
                                                 <span class="btn-inner--icon"><i class="ti ti-search"></i></span>
                                             </a>
-                                            <a href="{{ route('admin.new.chat') }}" class="btn btn-sm btn-danger "
+                                            <a href="{{ ($viewMode ?? 'active') === 'history' ? route('admin.ticket-history') : route('admin.new.chat') }}" class="btn btn-sm btn-danger "
                                                 data-bs-toggle="tooltip" title="{{ __('Reset') }}"
                                                 data-original-title="{{ __('Reset') }}">
                                                 <span class="btn-inner--icon"><i
@@ -143,6 +143,18 @@
     <div class="chat-main-wrapper d-flex flex-column flex-md-row justify-content-center">
         <div class="chat-wrapper-left">
             <div class="chat-header-left">
+                <div class="conversation-view-tabs d-flex gap-2 mb-3">
+                    <a href="{{ route('admin.new.chat', array_filter(array_merge(request()->except(['ticket_id', 'status']), ['view' => 'active']))) }}"
+                        class="btn btn-sm {{ ($viewMode ?? 'active') === 'active' ? 'btn-primary' : 'btn-outline-primary' }}">
+                        {{ __('Active') }}
+                        <span class="ms-1">({{ $activeTicketCount ?? 0 }})</span>
+                    </a>
+                    <a href="{{ route('admin.ticket-history', array_filter(array_merge(request()->except(['ticket_id', 'status']), ['view' => 'history']))) }}"
+                        class="btn btn-sm {{ ($viewMode ?? 'active') === 'history' ? 'btn-primary' : 'btn-outline-primary' }}">
+                        {{ __('History') }}
+                        <span class="ms-1">({{ $historyTicketCount ?? 0 }})</span>
+                    </a>
+                </div>
                 <div class="chat-header-left-wrp d-flex align-items-center justify-content-between">
                     <div class="select-wrp">
                         <select name="type" id="tikcettype">
@@ -474,7 +486,7 @@
                         @if (!Auth::user()->isEmployee())
                             @stack('is_chat_pin')
                             {{-- end --}}
-                            <div class="right-select-wrp">
+                            <div class="right-select-wrp ticket-lifecycle-action" id="ticket-status-wrapper">
                                 <select class="chat_status status_change"
                                     data-url="{{ route('admin.ticket.status.change', ['id' => isset($ticket) ? $ticket->id : '0']) }}">
                                     <option value="New Ticket">{{ __('New Ticket') }}</option>
@@ -485,6 +497,12 @@
                                     <option value="Closed">{{ __('Closed') }}</option>
                                     <option value="Resolved">{{ __('Resolved') }}</option>
                                 </select>
+                            </div>
+                            <div class="right-select-wrp ticket-lifecycle-action d-none" id="ticket-reopen-wrapper">
+                                <button type="button" class="btn btn-sm btn-primary ticket-reopen-btn" id="reopen-ticket-btn"
+                                    data-url="">
+                                    {{ __('Reopen Ticket') }}
+                                </button>
                             </div>
                         @endif
                         <!-- ExportConversations module start -->
@@ -770,7 +788,61 @@
 
         }
 
+        const currentConversationView = @json($viewMode ?? 'active');
+        const ticketDetailBaseUrl = "{{ url('/admin/ticketdetail') }}";
+        const loadMoreBaseUrl = "{{ route('admin.get.all.tickets') }}";
+        const activeConversationUrl = "{{ route('admin.new.chat') }}";
+        const historyConversationUrl = "{{ route('admin.ticket-history') }}";
+
         var ticket_id;
+
+        function conversationIndexUrl(view, ticketId = null) {
+            const baseUrl = view === 'history' ? historyConversationUrl : activeConversationUrl;
+            const url = new URL(baseUrl, window.location.origin);
+
+            if (ticketId) {
+                url.searchParams.set('ticket_id', ticketId);
+            }
+
+            return url.toString();
+        }
+
+        function ticketDetailUrl(ticketId) {
+            const url = new URL(`${ticketDetailBaseUrl}/${ticketId}`, window.location.origin);
+            url.searchParams.set('view', currentConversationView);
+
+            return url.toString();
+        }
+
+        function toggleResolvedActions(data) {
+            const isResolved = !!data.is_history_mode;
+            const canReopen = !!data.can_reopen_resolved;
+
+            $('#ticket-status-wrapper').toggleClass('d-none', isResolved);
+            $('#ticket-reopen-wrapper').toggleClass('d-none', !(isResolved && canReopen));
+            $('#reopen-ticket-btn').data('url', data.reopen_url || '');
+        }
+
+        function showEmptyConversationState() {
+            $('.chat-header').hide();
+            $('#load-btn').html('');
+            $('#messages').html(`
+                <div class="no-conversation d-flex flex-column align-items-center justify-content-center text-center">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="25" height="25" viewBox="0 0 25 25" fill="none">
+                        <g clip-path="url(#clip0_5340_380)">
+                            <path d="M19.9009 11.0289C21.1994 11.0289 22.411 11.4079 23.431 12.0611V5.82523C23.431 3.4441 21.4918 1.5625 19.1683 1.5625H4.26273C1.94054 1.5625 0 3.44296 0 5.82523V22.6921C0 23.3046 0.718117 23.6576 1.20125 23.2548L5.70469 19.5019H13.6208C13.4365 18.8974 13.3371 18.2566 13.3371 17.5926C13.3371 13.9732 16.2817 11.0289 19.9009 11.0289ZM4.65488 6.26946H18.7759C19.1805 6.26946 19.5084 6.59752 19.5084 7.00188C19.5084 7.40643 19.1805 7.7343 18.7759 7.7343H4.65488C4.25053 7.7343 3.92246 7.40643 3.92246 7.00188C3.92246 6.59752 4.25053 6.26946 4.65488 6.26946ZM4.65488 10.1921H14.069C14.4735 10.1921 14.8014 10.52 14.8014 10.9245C14.8014 11.3289 14.4735 11.657 14.069 11.657H4.65488C4.25053 11.657 3.92246 11.3289 3.92246 10.9245C3.92246 10.52 4.25053 10.1921 4.65488 10.1921ZM10.931 15.5794H4.65488C4.25053 15.5794 3.92246 15.2515 3.92246 14.847C3.92246 14.4424 4.25053 14.1146 4.65488 14.1146H10.931C11.3354 14.1146 11.6634 14.4424 11.6634 14.847C11.6634 15.2515 11.3356 15.5794 10.931 15.5794Z" fill="black"/>
+                            <path d="M19.9007 12.4937C17.0847 12.4937 14.8018 14.7766 14.8018 17.5926C14.8018 20.4088 17.0847 22.6917 19.9007 22.6917C22.7169 22.6917 24.9998 20.4088 24.9998 17.5926C24.9998 14.7764 22.7169 12.4937 19.9007 12.4937ZM20.9516 19.6794L19.9005 18.6283L18.8493 19.6794C18.1637 20.3651 17.1287 19.3284 17.8135 18.6435L18.8646 17.5926L17.8135 16.5414C17.1278 15.8557 18.1646 14.8208 18.8493 15.5055L19.9005 16.5567L20.9516 15.5055C21.6371 14.8199 22.6721 15.8567 21.9873 16.5414L20.9362 17.5926L21.9873 18.6435C22.6724 19.3286 21.6371 20.3649 20.9516 19.6794Z" fill="black"/>
+                        </g>
+                        <defs>
+                            <clipPath id="clip0_5340_380">
+                                <rect width="25" height="25" fill="white"/>
+                            </clipPath>
+                        </defs>
+                    </svg>
+                    <h5>{{ __('No conversation') }}</h5>
+                </div>
+            `);
+        }
 
         function loadTicketDetails(userChatElement) {
             ticket_id = userChatElement.attr('id');
@@ -790,37 +862,13 @@
                 @endif
             $.ajax({
                 type: "get",
-                url: "{{ url('/admin/ticketdetail') }}" + '/' + ticket_id,
+                url: ticketDetailUrl(ticket_id),
                 data: "",
                 cache: false,
                 dataType: 'json',
                 success: function (data) {
                     if (data.status == 'error') {
-                        $('.chat-header').hide();
-                        $('#load-btn').html('');
-
-                        var messgehtml = '';
-
-                        messgehtml += `
-                                                                                                                                                        <div class="no-conversation d-flex flex-column align-items-center justify-content-center text-center">
-                                                                                                                                                            <svg xmlns="http://www.w3.org/2000/svg" width="25" height="25" viewBox="0 0 25 25" fill="none">
-                                                                                                                                                                <g clip-path="url(#clip0_5340_380)">
-                                                                                                                                                                <path d="M19.9009 11.0289C21.1994 11.0289 22.411 11.4079 23.431 12.0611V5.82523C23.431 3.4441 21.4918 1.5625 19.1683 1.5625H4.26273C1.94054 1.5625 0 3.44296 0 5.82523V22.6921C0 23.3046 0.718117 23.6576 1.20125 23.2548L5.70469 19.5019H13.6208C13.4365 18.8974 13.3371 18.2566 13.3371 17.5926C13.3371 13.9732 16.2817 11.0289 19.9009 11.0289ZM4.65488 6.26946H18.7759C19.1805 6.26946 19.5084 6.59752 19.5084 7.00188C19.5084 7.40643 19.1805 7.7343 18.7759 7.7343H4.65488C4.25053 7.7343 3.92246 7.40643 3.92246 7.00188C3.92246 6.59752 4.25053 6.26946 4.65488 6.26946ZM4.65488 10.1921H14.069C14.4735 10.1921 14.8014 10.52 14.8014 10.9245C14.8014 11.3289 14.4735 11.657 14.069 11.657H4.65488C4.25053 11.657 3.92246 11.3289 3.92246 10.9245C3.92246 10.52 4.25053 10.1921 4.65488 10.1921ZM10.931 15.5794H4.65488C4.25053 15.5794 3.92246 15.2515 3.92246 14.847C3.92246 14.4424 4.25053 14.1146 4.65488 14.1146H10.931C11.3354 14.1146 11.6634 14.4424 11.6634 14.847C11.6634 15.2515 11.3356 15.5794 10.931 15.5794Z" fill="black"/>
-                                                                                                                                                                <path d="M19.9007 12.4937C17.0847 12.4937 14.8018 14.7766 14.8018 17.5926C14.8018 20.4088 17.0847 22.6917 19.9007 22.6917C22.7169 22.6917 24.9998 20.4088 24.9998 17.5926C24.9998 14.7764 22.7169 12.4937 19.9007 12.4937ZM20.9516 19.6794L19.9005 18.6283L18.8493 19.6794C18.1637 20.3651 17.1287 19.3284 17.8135 18.6435L18.8646 17.5926L17.8135 16.5414C17.1278 15.8557 18.1646 14.8208 18.8493 15.5055L19.9005 16.5567L20.9516 15.5055C21.6371 14.8199 22.6721 15.8567 21.9873 16.5414L20.9362 17.5926L21.9873 18.6435C22.6724 19.3286 21.6371 20.3649 20.9516 19.6794Z" fill="black"/>
-                                                                                                                                                                </g>
-                                                                                                                                                                <defs>
-                                                                                                                                                                <clipPath id="clip0_5340_380">
-                                                                                                                                                                <rect width="25" height="25" fill="white"/>
-                                                                                                                                                                </clipPath>
-                                                                                                                                                                </defs>
-                                                                                                                                                            </svg>
-                                                                                                                                                            <h5>No conversation</h5>
-                                                                                                                                                        </div>
-                                                                                                                                                    `;
-
-                        $('#messages').html(messgehtml);
-
-
+                        showEmptyConversationState();
                         var lihtml = '';
 
                         lihtml += `
@@ -850,12 +898,14 @@
                         const ticketCopyLinkUrl = "{{ route('home.view', ':id') }}".replace(':id', encryptedIdForCopyLink);
                         const ticketDestroykUrl = "{{ route('admin.tickets.destroy', ':id') }}".replace(':id', encryptedIdForCopyLink);
                         $('#messages').html(data.tickethtml);
+                        initTicketAssignmentSelects();
                         $('.chat_head').text(name);
                         $('.chat_subject').text(subject);
                         $('.chat_category').text(category);
                         $('.chat_priority').text(priority);
                         $('.chat_img').attr('src', img);
                         $('.chat-info .ticket-number').text(data.ticketNumber);
+                        toggleResolvedActions(data);
                         $('#copyTicketLink').attr('data-link', ticketCopyLinkUrl);
                         $('.delete-ticket-btn').attr('action', ticketDestroykUrl);
                         @if(isset($isTags) && $isTags)
@@ -970,6 +1020,12 @@
                 firstUserChat.addClass('active');
             }
 
+            if (!firstUserChat || firstUserChat.length === 0) {
+                showEmptyConversationState();
+                $('#myUL').html('<li class="nav-item no-tickets text-center"><p>{{ __('No tickets Avaliable') }}</p></li>');
+                return;
+            }
+
             ticket_id = firstUserChat.attr('id');
             var name = firstUserChat.find('.chat_users_' + ticket_id).html();
             var img = firstUserChat.find('.chat_users_img img').attr('src');
@@ -987,37 +1043,13 @@
                 @endif
             $.ajax({
                 type: "get",
-                url: "{{ url('/admin/ticketdetail') }}" + '/' + ticket_id,
+                url: ticketDetailUrl(ticket_id),
                 data: "",
                 cache: false,
                 dataType: 'json',
                 success: function (data) {
                     if (data.status == 'error') {
-                        $('.chat-header').hide();
-                        $('#load-btn').html('');
-
-                        var messgehtml = '';
-
-                        messgehtml += `
-                                                                                                                                                            <div class="no-conversation d-flex flex-column align-items-center justify-content-center text-center">
-                                                                                                                                                                <svg xmlns="http://www.w3.org/2000/svg" width="25" height="25" viewBox="0 0 25 25" fill="none">
-                                                                                                                                                                    <g clip-path="url(#clip0_5340_380)">
-                                                                                                                                                                    <path d="M19.9009 11.0289C21.1994 11.0289 22.411 11.4079 23.431 12.0611V5.82523C23.431 3.4441 21.4918 1.5625 19.1683 1.5625H4.26273C1.94054 1.5625 0 3.44296 0 5.82523V22.6921C0 23.3046 0.718117 23.6576 1.20125 23.2548L5.70469 19.5019H13.6208C13.4365 18.8974 13.3371 18.2566 13.3371 17.5926C13.3371 13.9732 16.2817 11.0289 19.9009 11.0289ZM4.65488 6.26946H18.7759C19.1805 6.26946 19.5084 6.59752 19.5084 7.00188C19.5084 7.40643 19.1805 7.7343 18.7759 7.7343H4.65488C4.25053 7.7343 3.92246 7.40643 3.92246 7.00188C3.92246 6.59752 4.25053 6.26946 4.65488 6.26946ZM4.65488 10.1921H14.069C14.4735 10.1921 14.8014 10.52 14.8014 10.9245C14.8014 11.3289 14.4735 11.657 14.069 11.657H4.65488C4.25053 11.657 3.92246 11.3289 3.92246 10.9245C3.92246 10.52 4.25053 10.1921 4.65488 10.1921ZM10.931 15.5794H4.65488C4.25053 15.5794 3.92246 15.2515 3.92246 14.847C3.92246 14.4424 4.25053 14.1146 4.65488 14.1146H10.931C11.3354 14.1146 11.6634 14.4424 11.6634 14.847C11.6634 15.2515 11.3356 15.5794 10.931 15.5794Z" fill="black"/>
-                                                                                                                                                                    <path d="M19.9007 12.4937C17.0847 12.4937 14.8018 14.7766 14.8018 17.5926C14.8018 20.4088 17.0847 22.6917 19.9007 22.6917C22.7169 22.6917 24.9998 20.4088 24.9998 17.5926C24.9998 14.7764 22.7169 12.4937 19.9007 12.4937ZM20.9516 19.6794L19.9005 18.6283L18.8493 19.6794C18.1637 20.3651 17.1287 19.3284 17.8135 18.6435L18.8646 17.5926L17.8135 16.5414C17.1278 15.8557 18.1646 14.8208 18.8493 15.5055L19.9005 16.5567L20.9516 15.5055C21.6371 14.8199 22.6721 15.8567 21.9873 16.5414L20.9362 17.5926L21.9873 18.6435C22.6724 19.3286 21.6371 20.3649 20.9516 19.6794Z" fill="black"/>
-                                                                                                                                                                    </g>
-                                                                                                                                                                    <defs>
-                                                                                                                                                                    <clipPath id="clip0_5340_380">
-                                                                                                                                                                    <rect width="25" height="25" fill="white"/>
-                                                                                                                                                                    </clipPath>
-                                                                                                                                                                    </defs>
-                                                                                                                                                                </svg>
-                                                                                                                                                                <h5>No conversation</h5>
-                                                                                                                                                            </div>
-                                                                                                                                                        `;
-
-                        $('#messages').html(messgehtml);
-
-
+                        showEmptyConversationState();
                         var lihtml = '';
 
                         lihtml += `
@@ -1048,11 +1080,13 @@
                         const ticketDestroykUrl = "{{ route('admin.tickets.destroy', ':id') }}".replace(':id', encryptedIdForCopyLink);
 
                         $('#messages').html(data.tickethtml);
+                        initTicketAssignmentSelects();
                         $('.chat_head').text(name);
                         $('.chat_subject').text(subject);
                         $('.chat_category').text(category);
                         $('.chat_priority').text(priority);
                         $('.chat_img').attr('src', img);
+                        toggleResolvedActions(data);
                         $('.chat-info .ticket-number').text(data.ticketNumber);
                         $('#copyTicketLink').attr('data-link', ticketCopyLinkUrl);
                         $('.delete-ticket-btn').attr('action', ticketDestroykUrl);
@@ -1141,6 +1175,27 @@
     </script>
 
     <script>
+        function initTicketAssignmentSelects() {
+            if (!$.fn.select2) {
+                return;
+            }
+
+            $('.ticket-assignee-multiselect').each(function () {
+                const $element = $(this);
+
+                if ($element.data('select2')) {
+                    $element.select2('destroy');
+                }
+
+                $element.select2({
+                    width: '100%',
+                    closeOnSelect: false,
+                    placeholder: $element.data('placeholder') || '',
+                    dropdownParent: $element.closest('.assign-select-wrp')
+                });
+            });
+        }
+
         // ticket status change
         $(document).on('change', '.status_change', function () {
             var id = $('.user_chat.active').attr('id');
@@ -1155,6 +1210,9 @@
                 success: function (data) {
                     if (data.status == 'success') {
                         show_toastr('Success', data.message, 'success');
+                        if (data.redirect_url) {
+                            window.location = data.redirect_url;
+                        }
                     } else {
                         show_toastr('Error', data.message, 'error');
                     }
@@ -1162,15 +1220,49 @@
             });
         });
 
+        $(document).on('click', '#reopen-ticket-btn, #history-reopen-ticket-btn', function () {
+            const url = $(this).data('url');
+
+            if (!url) {
+                return;
+            }
+
+            $.ajax({
+                url: url,
+                type: 'POST',
+                cache: false,
+                data: {
+                    _token: "{{ csrf_token() }}"
+                },
+                success: function (data) {
+                    if (data.status === 'success') {
+                        show_toastr('Success', data.message, 'success');
+                        if (data.redirect_url) {
+                            window.location = data.redirect_url;
+                        }
+                    } else {
+                        show_toastr('Error', data.message, 'error');
+                    }
+                },
+                error: function (xhr) {
+                    const message = xhr.responseJSON?.message || "{{ __('Unable to reopen the ticket.') }}";
+                    show_toastr('Error', message, 'error');
+                }
+            });
+        });
+
         // ticket assign user change
-        $(document).on('change', '#agents', function () {
-            var id = $('.user_chat.active').attr('id');
-            var user = this.value;
+        $(document).on('change', '#agents, #employee-assignees', function () {
             var Url = $(this).data('url');
             $.ajax({
-                url: Url + '?assign=' + user,
+                url: Url,
                 type: 'GET',
                 cache: false,
+                traditional: true,
+                data: {
+                    assign: $('#agents').val() || [],
+                    employee_assign: $('#employee-assignees').val() || [],
+                },
                 success: function (data) {
                     if (data.status == 'success') {
                         show_toastr('Success', data.message, 'success');
@@ -1342,6 +1434,7 @@
                     data: {
                         "_token": "{{ csrf_token() }}",
                         "tikcettype": tikcettype,
+                        "view": currentConversationView,
                     },
                     success: function (data) {
                         if (data.tickets && data.tickets.length > 0) {
@@ -1599,12 +1692,13 @@
 
             setTimeout(() => {
                 $.ajax({
-                    url: "{{ route('admin.get.all.tickets') }}",
+                    url: loadMoreBaseUrl,
                     type: 'GET',
                     data: {
                         "_token": "{{ csrf_token() }}",
                         "ticketType": ticketType,
                         "lastTicketId": lastTicketId,
+                        "view": currentConversationView,
                     },
                     success: function (data) {
                         if (data.tickets && data.tickets.length > 0) {
@@ -1836,6 +1930,9 @@
             // Subscribe to the Pusher channel after getting the ticket reply
             var channel = pusher.subscribe('ticket-reply-{{ auth()->user()->id }}');
             channel.bind('ticket-reply-event-{{ auth()->user()->id }}', function (data) {
+                if (currentConversationView !== 'active') {
+                    return;
+                }
                 let avatarSrc = data.profile_img ? data.profile_img : LetterAvatar(data.sender_name,100);
                 if (ticket_id == data.ticket_unique_id) {
                     var ticketItem = $('#myUL').find('li#' + data.ticket_unique_id);
@@ -1953,6 +2050,10 @@
 
                 }
             });
+
+            channel.bind('ticket-assignment-event-{{ auth()->user()->id }}', function (data) {
+                show_toastr('Success', data.message, 'success');
+            });
         </script>
     @endif
 
@@ -1969,6 +2070,9 @@
 
             var channel = pusher.subscribe('new-ticket-1');
             channel.bind('new-ticket-event-1', function (data) {
+                if (currentConversationView !== 'active') {
+                    return;
+                }
                 let avatarSrc = data.profile_img ? data.profile_img : LetterAvatar(data.name, 100);
                 var ticketClass = (data.is_mark && data.is_mark == 1) ? 'ticket-danger' : '';
                 var ticketHtml = `

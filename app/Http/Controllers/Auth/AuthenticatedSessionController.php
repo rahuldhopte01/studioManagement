@@ -9,21 +9,15 @@ use App\Models\Languages;
 use App\Models\Utility;
 use App\Models\User;
 use App\Models\LoginDetails;
+use App\Services\TenantSyncService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 
 class AuthenticatedSessionController extends Controller
 {
-    public function create()
-    {
-        $settings = getCompanyAllSettings();
-        $languageSelection = resolveLanguageSelection();
-
-        return view('auth.login', array_merge($languageSelection, ['settings' => $settings]));
-    }
-
-    public function __construct()
+    public function __construct(protected TenantSyncService $tenantSyncService)
     {
         if (!file_exists(storage_path() . "/installed")) {
             header('location:install');
@@ -31,6 +25,13 @@ class AuthenticatedSessionController extends Controller
         }
     }
 
+    public function create()
+    {
+        $settings = getCompanyAllSettings();
+        $languageSelection = resolveLanguageSelection();
+
+        return view('auth.login', array_merge($languageSelection, ['settings' => $settings]));
+    }
 
     public function store(LoginRequest $request)
     {
@@ -70,7 +71,39 @@ class AuthenticatedSessionController extends Controller
             return redirect()->route('login')->with('error', 'Your account is disabled from admin.');
         }
 
-        return redirect()->intended(route($user->landingRouteName()));
+        if (!$user->isPlatformOwner() && ($tenant = currentTenant($user))) {
+            $tenant = $this->tenantSyncService->sync($tenant);
+
+            if (tenantIsSuspended($tenant) && !$user->isSuperAdmin()) {
+                auth()->logout();
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+
+                return redirect()->route('login')->with(
+                    'error',
+                    __('Your account is temporarily blocked because your tenant trial has expired. Please contact your tenant owner to activate the subscription.')
+                );
+            }
+        }
+
+        $landingRoute = resolvePortalLandingRouteName($user);
+
+        if (!$landingRoute) {
+            Log::warning('Login blocked because no valid portal landing route was available.', [
+                'user_id' => $user->id,
+                'role' => portalRoleName($user),
+            ]);
+
+            auth()->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect()->route('login')->with('error', __('Your account does not currently have access to a portal.'));
+        }
+
+        $request->session()->forget('url.intended');
+
+        return redirect()->route($landingRoute);
     }
 
     public function showLoginForm($lang = '')
